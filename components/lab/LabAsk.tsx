@@ -5,7 +5,8 @@ import { shareOutcome } from '../../utils/shareOutcome';
 import { useEffect, useRef, useState } from 'react';
 import { Observed } from './Telemetry';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ArrowCounterClockwise, ArrowUp, CaretDown, CaretRight, Check, Export, ThumbsDown, ThumbsUp } from '@phosphor-icons/react';
+import { ArrowCounterClockwise, ArrowUp, CaretDown, CaretRight, Check, Export, ThumbsDown, ThumbsUp, WarningCircle } from '@phosphor-icons/react';
+import { FRESH_MS } from '../../lib/syncHealth';
 import { LedBoard, LedFace, type Mood } from './Led';
 import type { AskResult, Fact, Hints, Judged, StageEvent } from '../../lib/ask/pipeline';
 import { dayLabel, modeName, statusLine, tx, windowsText, type Lang, type Mode, type ModeCard } from '../../lib/lab/model';
@@ -859,7 +860,7 @@ function Assumptions({ ask: a, result }: { ask: AskState; result: Extract<AskRes
   );
 }
 
-const romeStamp = (iso: string, lang: Lang) => {
+export const romeStamp = (iso: string, lang: Lang) => {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Rome', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(iso)).map(x => [x.type, x.value]));
   return tx(lang, `${p.month}月${p.day}日 ${p.hour}:${p.minute}`, `${p.day}/${p.month} ${p.hour}:${p.minute}`);
 };
@@ -867,6 +868,7 @@ const romeStamp = (iso: string, lang: Lang) => {
 // A "no strike" answer says what it is based on.
 function Checked({ ask: a, result }: { ask: AskState; result: Extract<AskResult, { kind: 'result' }> }) {
   const { lang } = a;
+  const [shownAt] = useState(() => Date.now());
   const modes = result.checked?.modes.length ? result.checked.modes : (['SUBWAY', 'BUS', 'TRAIN', 'AIRPORT'] as Mode[]);
   const range = result.range.from === result.range.to ? dayLabel(result.range.from, lang) : `${dayLabel(result.range.from, lang)} – ${dayLabel(result.range.to, lang)}`;
   return (
@@ -875,7 +877,10 @@ function Checked({ ask: a, result }: { ask: AskState; result: Extract<AskResult,
       <ul className="mt-1.5 flex flex-col gap-1">
         <li className="flex items-center gap-1.5"><Check size={12} weight="bold" color={C.ok} />{tx(lang, '意大利交通部罢工登记，以及运营方公告', 'Italy\'s official strike register and operator notices')}</li>
         <li className="flex items-center gap-1.5"><Check size={12} weight="bold" color={C.ok} /><span className="flex items-center gap-1">{modes.map(m => <ModeBadge key={m} mode={m} size={14} />)}</span>{modes.map(m => modeName(m, lang)).join(tx(lang, '、', ', '))} · {range}</li>
-        {result.lastSync && <li className="flex items-center gap-1.5"><Check size={12} weight="bold" color={C.ok} />{tx(lang, `数据更新于 ${romeStamp(result.lastSync, lang)}`, `Data as of ${romeStamp(result.lastSync, lang)}`)}</li>}
+        {result.lastSync && (shownAt - Date.parse(result.lastSync) > FRESH_MS
+          // An answer from the last good snapshot after a failed update: say so, no green tick.
+          ? <li className="flex items-start gap-1.5" style={{ color: C.pend }}><WarningCircle size={13} weight="bold" className="mt-[2px] shrink-0" />{tx(lang, `数据截至 ${romeStamp(result.lastSync, lang)}，之后的更新未成功，新公布的罢工可能未包含`, `Data as of ${romeStamp(result.lastSync, lang)}; later updates failed, so newly announced strikes may be missing`)}</li>
+          : <li className="flex items-center gap-1.5"><Check size={12} weight="bold" color={C.ok} />{tx(lang, `数据更新于 ${romeStamp(result.lastSync, lang)}`, `Data as of ${romeStamp(result.lastSync, lang)}`)}</li>)}
       </ul>
     </div>
   );

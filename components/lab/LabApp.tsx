@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'framer-motion';
-import { ArrowUpRight, CalendarDots, CalendarPlus, CaretDown, CaretRight, CheckCircle, MapPin, PlusSquare } from '@phosphor-icons/react';
+import { ArrowUpRight, CalendarDots, CalendarPlus, CaretDown, CaretRight, CheckCircle, MapPin, PlusSquare, WarningCircle } from '@phosphor-icons/react';
 import {
   buildRail, continuesOvernight, dayLabel, daysBetween, isActive, modeName, nextEventDate, sortCards, tx,
   type Lang, type Mode, type ModeCard,
@@ -13,7 +13,7 @@ import { detectBrowserLanguage, LANGUAGE_STORAGE_KEY } from '../i18n';
 import { Roll } from './Roll';
 import DateRail from './DateRail';
 import LabStrikeCard, { type CardContext } from './LabStrikeCard';
-import { AskField, AskModule, AskSheet, useAsk } from './LabAsk';
+import { AskField, AskModule, AskSheet, romeStamp, useAsk } from './LabAsk';
 import type { Translation } from '../../lib/lab/translate';
 import { CalendarSheet, CitySheet, HomeScreenSheet, SupportSheet, WidgetSheet } from './sheets';
 import { ModeBadge } from './ui';
@@ -35,8 +35,8 @@ function romeMinutes() {
   return h * 60 + m;
 }
 
-export default function LabApp({ city, cities, cards, today, from, to, initialDate, initialMinutes, cityStatus, translations, lastSync }: {
-  city: City; cities: City[]; cards: ModeCard[]; today: string; from: string; to: string; initialDate: string; lastSync: string | null; initialMinutes: number; cityStatus: CityStatus; translations: Record<string, Translation>;
+export default function LabApp({ city, cities, cards, today, from, to, initialDate, initialMinutes, cityStatus, translations, lastSync, syncHealthy }: {
+  city: City; cities: City[]; cards: ModeCard[]; today: string; from: string; to: string; initialDate: string; lastSync: string | null; syncHealthy: boolean; initialMinutes: number; cityStatus: CityStatus; translations: Record<string, Translation>;
 }) {
   const reduce = useReducedMotion();
   const router = useRouter();
@@ -210,6 +210,19 @@ export default function LabApp({ city, cities, cards, today, from, to, initialDa
             <CalendarDots size={16} weight="bold" />{tx(lang, '全部日期', 'All dates')}
           </button>
         </div>
+
+        {/* The latest update failed and the page shows the last good snapshot
+            (lib/strikeQuery readCityStrikes): say how old it is and where to check. */}
+        {!syncHealthy && lastSync && (
+          <a href="https://scioperi.mit.gov.it/mit2/public/scioperi" target="_blank" rel="noopener noreferrer"
+            className={`mx-4 mb-3 flex items-start gap-2 rounded-[14px] px-3.5 py-2.5 ${TYPE.label}`} style={{ background: C.pendSoft, color: C.pend }}>
+            <WarningCircle size={16} weight="bold" className="mt-[1px] shrink-0" />
+            <span className="flex-1">{tx(lang,
+              `数据截至 ${romeStamp(lastSync, lang)}，之后的更新未成功，新公布的罢工可能还没显示。出行前请到意大利交通部官网核对`,
+              `Data as of ${romeStamp(lastSync, lang)}. Later updates failed, so newly announced strikes may be missing. Check Italy's official register before you travel`)}</span>
+            <ArrowUpRight size={14} weight="bold" className="mt-[2px] shrink-0" />
+          </a>
+        )}
 
         <DateRail tiles={tiles} today={today} selected={selected} lang={lang} onSelect={select} onMonth={setMonth} />
 

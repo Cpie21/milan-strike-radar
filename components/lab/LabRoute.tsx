@@ -1,6 +1,6 @@
 import { CITIES, cityPath, resolveCity } from '../../lib/cities';
 import { addDaysIso } from '../../lib/romeDate';
-import { readCityStrikes, romeToday, serverDatabase } from '../../lib/strikeQuery';
+import { readCityStrikes, readSyncState, romeToday, serverDatabase } from '../../lib/strikeQuery';
 import { windowsDisplay, type StrikeEvent } from '../../lib/strikePresentation';
 import type { TimingEvidence } from '../../lib/strikeEvidence';
 import { geographyContext, indirectRail, railTitle, scopeOf, scopeTitle } from '../../lib/strikeScope';
@@ -171,7 +171,8 @@ export default async function LabRoute({ tag }: { tag: string }) {
     };
   }
 
-  const { data: sync } = await serverDatabase().from('strike_sync_runs').select('completed_at').eq('status', 'success').order('completed_at', { ascending: false }).limit(1).maybeSingle();
+  // Healthy, or showing the last good snapshot after a failed run (LabApp says so).
+  const sync = await readSyncState();
   const lastDate = cards.reduce((last, c) => (c.date > last ? c.date : last), addDaysIso(today, 14));
 
   return (
@@ -188,7 +189,8 @@ export default async function LabRoute({ tag }: { tag: string }) {
       from={from}
       to={lastDate}
       initialDate={today}
-      lastSync={sync?.completed_at ?? null}
+      lastSync={sync.lastSuccessfulSync ?? null}
+      syncHealthy={sync.healthy}
       initialMinutes={romeMinutesNow()}
       cityStatus={cityStatus}
       translations={translations}

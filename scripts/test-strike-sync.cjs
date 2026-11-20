@@ -382,6 +382,18 @@ test('hung sync is unhealthy even when the last completed run was recent', () =>
   assert.equal(syncHealth({ status: 'success', started_at: '2026-10-02T00:00:00Z' }, '2026-10-02T00:00:00Z', now).healthy, false);
 });
 
+test('a failed run keeps the last good snapshot serveable for 72h, then nothing', () => {
+  const { syncHealth, syncServeable } = require('../lib/syncHealth.ts');
+  const now = Date.parse('2026-11-20T11:00:00Z');
+  // Nov 18-20 outage: latest run failed, last success 21h earlier.
+  const failed = { status: 'failed', started_at: '2026-11-20T05:10:31Z' };
+  assert.equal(syncHealth(failed, '2026-11-19T13:46:55Z', now).healthy, false);
+  assert.equal(syncServeable('2026-11-19T13:46:55Z', now), true);
+  assert.equal(syncServeable('2026-11-17T11:00:00Z', now), true); // exactly 72h
+  assert.equal(syncServeable('2026-11-17T10:59:59Z', now), false);
+  for (const missing of [null, undefined, '', 'not a date']) assert.equal(syncServeable(missing, now), false);
+});
+
 test('feedback rejects empty, oversized and untyped input', () => {
   const { validateFeedback } = require('../lib/feedback.ts');
   for (const value of ['', ' ', 'x'.repeat(1001), {}, 123]) assert.equal(validateFeedback(value, undefined), null);
