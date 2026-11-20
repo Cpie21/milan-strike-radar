@@ -1,3 +1,11 @@
+## Sync duplicate-row outage fixed in production (Claude, 2026-11-20)
+
+- Outage: www.theitalystrike.com returned 500 (homepage) / 503 (APIs) from 2026-11-18 05:10 UTC, except a short window after the manual 13:45 run. Daily syncs on Nov 18/19/20 failed with `Source upsert failed: ON CONFLICT DO UPDATE command cannot affect row a second time`: a general strike's NATIONAL BUS record also projects SUBWAY for metro cities, colliding with the same declaration's NATIONAL SUBWAY projection. `readCityStrikes` then throws on a failed latest run, so the whole page 500s.
+- Released Codex `23b4ef7` (`codex/fix-city-strike-sync-duplicates`, `projectCityStrikeNotices`) exactly on top of production `624227d`, nothing else: deployment `dpl_AedsGMptRJvnpmm9oiFhXQJJGmCZ`, READY, aliased to www/apex. Manual cron run `dc653684-a8c3-403e-a13f-b6bd9feb8300` succeeded: 60 fetched / 81 upserted / 35 unknown timing / 50 warnings, Jev called 26 / cached 2, budget not exhausted. Homepage, Roma/Torino/Milano, strikes/calendar API and sync-status return 200, `healthy:true`.
+- **Merge `codex/fix-city-strike-sync-duplicates` (or this branch) into the next production branch**, or that deploy brings the outage back. It stacks #34/#35/#36 history, which production already contains up to `624227d`.
+- Pre-existing, unrelated: 2 route-membership tests fail on both `624227d` and `23b4ef7` (`one-line traveller query…`, `scope without high confidence…`).
+- Open design question (not implemented, owner to decide): one failed sync still takes the whole site down. Proposal: serve last-good data with a visible "as of / update failed" notice up to a hard ceiling (e.g. 72h), then fail. Would change the "stale data must not masquerade as healthy" gate in `lib/strikeQuery.ts`, so Codex should review.
+
 ## Relevance judged without the clock (Claude)
 
 - `claude/relevance-hours` = production `codex/publish-home-guide` 9ff788c + one fix, live in production since 2026-10-24. Merge it into the next production branch, or that deploy brings the bug back.
