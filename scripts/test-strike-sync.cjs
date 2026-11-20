@@ -418,3 +418,54 @@ test('local transit categories distinguish Messina ATM, metro divisions and broa
  if(region==='MESSINA') assert.ok(records.every(r=>r.provider==='ATM Messina人员'));
  }
 });
+
+// Real MIT rows of the 20 Nov 2026 general strikes that left cards stuck on "pending".
+const pendingTiming = require('./fixtures/mit-2026-11-pending-timing.json');
+const liveProfiles = () => require('../lib/operatorGuaranteeProfiles.ts').operatorGuaranteeProfiles.map(p => ({ ...p, validFrom: '2026-01-01', validTo: '2099-12-31' }));
+
+test('general strikes that exclude transport or passenger service make no passenger cards', async () => {
+  const { declarationExclusions } = require('../lib/transportDeclaration.ts');
+  for (const name of ['transportExcluded', 'passengerServiceExcluded', 'precariousExcluded']) {
+    assert.equal(declarationExclusions(pendingTiming[name]).size, 4, name);
+    assert.deepEqual(await transformRows([pendingTiming[name]]), [], name);
+  }
+  // "Con esclusione trasporto ferroviario ... e varie aziende TPL" alone excludes rail only.
+  assert.deepEqual([...declarationExclusions({ provider: 'SCIOPERO GENERALE CON ESCLUSIONE TRASPORTO FERROVIARIO E VARIE AZIENDE TPL', modalita: 'INTERA GIORNATA', note: '' })], ['TRAIN']);
+  // A qualified exclusion still keeps the other modes.
+  assert.equal(declarationExclusions({ provider: 'SCIOPERO GENERALE', modalita: '', note: 'ESCLUSO IL SETTORE TRASPORTI AEREO' }).size, 1);
+});
+
+test('FS group crews are a national strike with the regional rail guarantee bands', async () => {
+  const { applyGuaranteeProfile } = require('../lib/operatorGuaranteeProfiles.ts');
+  const rows = (await transformRows([pendingTiming.fsCrew])).map(r => applyGuaranteeProfile(r, liveProfiles()));
+  assert.deepEqual(rows.map(r => [r.date, r.region, r.category, r.display_time]), [['2026-11-20', 'NATIONAL', 'TRAIN', '21:00 - 24:00'], ['2026-11-21', 'NATIONAL', 'TRAIN', '00:00 - 20:00']]);
+  for (const r of rows) {
+    assert.equal(r.timing_evidence.fields.guaranteeSource, 'OPERATOR_RULE');
+    assert.equal(r.timing_evidence.fields.guaranteePolicy.operator, 'TRENITALIA_REGIONALE');
+  }
+  // Saturday 21 Nov is a weekday for rail; the strike ends at 20:00.
+  assert.deepEqual(rows[1].timing_evidence.fields.guaranteeDuringStrike.value.map(w => [w.start, w.end]), [['06:00', '09:00'], ['18:00', '20:00']]);
+});
+
+test('sector-wide rail strikes and a general strike rail clause get the same bands', async () => {
+  const { applyGuaranteeProfile } = require('../lib/operatorGuaranteeProfiles.ts');
+  for (const name of ['railCompanies', 'generalWithRailClause']) {
+    const trains = (await transformRows([pendingTiming[name]])).filter(r => r.category === 'TRAIN' && r.region === 'NATIONAL').map(r => applyGuaranteeProfile(r, liveProfiles()));
+    assert.ok(trains.length, name);
+    assert.ok(trains.every(r => r.timing_evidence.fields.guaranteePolicy?.operator === 'TRENITALIA_REGIONALE'), name);
+  }
+  // A general strike whose sectors carry no railway clause is not given rail bands.
+  const { identifyOperatorIds } = require('../lib/operatorAdapters.ts');
+  assert.deepEqual(identifyOperatorIds({ region: 'NATIONAL', category: 'TRAIN', provider: 'x', raw_payload: { provider: 'SCIOPERO GENERALE', modalita: 'INTERA GIORNATA' } }), []);
+});
+
+test('pending hours say why, from the MIT wording for that mode', () => {
+  const { pendingTimingReason } = require('../lib/strikeTiming.ts');
+  const general = pendingTiming.generalWithRailClause.modalita;
+  assert.equal(pendingTimingReason([general], 'AIRPORT').kind, 'NOT_FILED');
+  assert.equal(pendingTimingReason([general], 'BUS').kind, 'LOCAL');
+  assert.equal(pendingTimingReason([pendingTiming.generalVariousModes.modalita], 'BUS').kind, 'LOCAL');
+  assert.equal(pendingTimingReason([pendingTiming.railCompanies.modalita], 'BUS').kind, 'WHOLE_SHIFT');
+  assert.equal(pendingTimingReason(['INTERA GIORNATA'], 'SUBWAY').kind, 'WHOLE_SHIFT');
+  assert.equal(pendingTimingReason(['4 ORE: DALLE 10.00 ALLE 14.00', ''], 'BUS'), null);
+});

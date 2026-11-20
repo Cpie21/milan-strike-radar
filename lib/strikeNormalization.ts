@@ -213,7 +213,8 @@ function projectSupportedRegionTags(input: RegionInput): string[] {
   if(provinces.length) return provinces;
   if(province && !['tutte','italia','nazionale'].includes(province)) return ['UNKNOWN'];
   const broad=/sciopero (?:generale|plurisettoriale)|categorie pubbliche|settori pubblici|personale.*(?:settore|trasporto)\s+(?:aereo|ferroviario)|imprese che svolgono attivit[aà]'?\s+ferroviaria/i.test(provider);
-  const nationalEntity=/\b(?:ENAV|EASYJET|RYANAIR|WIZZ|ITA AIRWAYS|TRENITALIA|ITALO|RFI|POSTE AIR CARGO|TECHNO\s*SKY)\b/i.test(provider);
+  // Gruppo Ferrovie dello Stato (FS Italiane) is Trenitalia's parent group.
+  const nationalEntity=/\b(?:ENAV|EASYJET|RYANAIR|WIZZ|ITA AIRWAYS|TRENITALIA|ITALO|RFI|POSTE AIR CARGO|TECHNO\s*SKY|FS\s+ITALIANE|(?:GRUPPO\s+)?FERROVIE\s+DELLO\s+STATO)\b/i.test(provider);
   if (['italia','nazionale'].includes(region) && (/^nazionale$/i.test(relevance) && (broad || nationalEntity) || broad && !relevance)) return ['NATIONAL'];
   // 'Tutte' is only regional scope with an explicit regional relevance.
   if(province==='tutte' && /regionale/i.test(relevance)) {

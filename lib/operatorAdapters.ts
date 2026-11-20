@@ -47,6 +47,12 @@ export function identifyOperatorIds(record:Pick<StrikeRecord,'region'|'category'
   if(record.category==='TRAIN') {
     if(/\bTrenitalia\b/i.test(text)) found.push(/regional[ei]/i.test([text,record.raw_payload?.note,record.raw_payload?.modalita].join(' ')) && !/customer operations/i.test(text)?'TRENITALIA_REGIONALE':'TRENITALIA');
     if(/\bTrenord\b/i.test(text))found.push('TRENORD');
+    // Train crews of the FS group, or every company running rail services,
+    // include Trenitalia's regional trains: its published minimum-service
+    // bands apply to them. Long-distance trains follow guaranteed-train lists.
+    // So does a general strike with its own railway clause ("FERROVIARIO DALLE ...").
+    if(!found.length && (/\b(?:GRUPPO\s+)?FERROVIE\s+DELLO\s+STATO\b|\bFS\s+ITALIANE\b|\bIMPRESE\s+CHE\s+SVOLGONO\s+ATTIVIT(?:A|À)'?\s+FERROVIARIA\b/i.test(text)
+      || /sciopero generale/i.test(text) && /(?:^|[;:,\-]\s*|\b)(?:SETTORE\s+)?FERROVIARIO\s*:?\s*DALLE\b/i.test(record.raw_payload?.modalita || '')))found.push('TRENITALIA_REGIONALE');
   }
   if(/\bATAF\b/i.test(text)&&/foggia/i.test([text,record.raw_payload?.province].join(' ')))found.push('ATAF_FOGGIA');
   if(/\bArriva\b/i.test(text)&&/udine/i.test([text,record.raw_payload?.province].join(' ')))found.push('ARRIVA_UDINE');

@@ -23,6 +23,26 @@ export function scopeTiming(text: string, category?: TimingCategory) {
   }).map(s=>s.body).join(' / ');
 }
 
+// Why a declared strike has no clock hours, read from MIT's own wording for
+// this mode, so a card says what is missing instead of a bare "pending".
+// Never invents hours. Operators must announce service levels to the public
+// at least five days ahead (Law 146/1990, art. 2(6)).
+export type PendingReason = { kind: 'WHOLE_SHIFT' | 'LOCAL' | 'NOT_FILED'; zh: string; en: string };
+export function pendingTimingReason(texts: string[], category: TimingCategory): PendingReason | null {
+  const own = texts.map(t => scopeTiming(t || '', category)).join(' / ').toUpperCase();
+  const local = category === 'BUS' || category === 'SUBWAY';
+  if (/MODALIT[AÀ]'?\s+NON\s+COMUNICAT/.test(own)) return { kind: 'NOT_FILED', zh: '工会尚未向交通部登记这一领域的具体罢工方式', en: 'The unions have not yet filed how this sector will strike' };
+  // A sector list can end in one shared "...: varie modalità" for all of them.
+  const shared = !/\d/.test(own) && /MODALIT[AÀ]'?\s+TERRITORIALI|VARIE\s+MODALIT/.test(texts.join(' / ').toUpperCase());
+  if (/MODALIT[AÀ]'?\s+TERRITORIALI|VARIE\s+MODALIT/.test(own) || shared) return { kind: 'LOCAL', zh: '各地时段不同，由当地运营方公布，按规定至少提前 5 天', en: 'Hours differ by city and come from the local operator, at least 5 days ahead by law' };
+  if (/INTERA\s+(?:PRESTAZIONE|GIORNATA)|INTERO\s+TURNO/.test(own)) return {
+    kind: 'WHOLE_SHIFT',
+    zh: local ? '罢工持续整个班次，具体停运时段以运营方公告为准，按规定至少提前 5 天公布' : '罢工持续整个班次，具体停运时段以运营方公告为准',
+    en: local ? 'The strike covers the whole shift; exact hours come from the operator, at least 5 days ahead by law' : 'The strike covers the whole shift; exact hours come from the operator',
+  };
+  return null;
+}
+
 function minutes(time: string) {
   const [h, m] = time.split(':').map(Number);
   return h * 60 + m;

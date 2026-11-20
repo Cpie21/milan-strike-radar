@@ -1,5 +1,6 @@
 import { CITIES, cityPath, resolveCity } from '../../lib/cities';
 import { addDaysIso } from '../../lib/romeDate';
+import { pendingTimingReason } from '../../lib/strikeTiming';
 import { readCityStrikes, readSyncState, romeToday, serverDatabase } from '../../lib/strikeQuery';
 import { windowsDisplay, type StrikeEvent } from '../../lib/strikePresentation';
 import type { TimingEvidence } from '../../lib/strikeEvidence';
@@ -92,6 +93,14 @@ function quotesFor(events: StrikeEvent[]): Quote[] {
     .sort((a, b) => Number(b.official) - Number(a.official));
 }
 
+// A day with no clock hours says why, from the MIT wording of its live events.
+function pendingNoteFor(day: Aggregated) {
+  if (day.timing_evidence?.windows?.length) return null;
+  const modes = (day.strike_events || []).filter(e => e.status !== 'CANCELLED').map(e => e.official_record?.mode || '');
+  const reason = pendingTimingReason(modes, day.category);
+  return reason ? { zh: reason.zh, en: reason.en } : null;
+}
+
 export default async function LabRoute({ tag }: { tag: string }) {
   const city = resolveCity(tag) || CITIES[0];
   const today = romeToday();
@@ -141,6 +150,7 @@ export default async function LabRoute({ tag }: { tag: string }) {
       displayTime: day.display_time || '',
       lines: day.affected_lines || [],
       unknownTiming: Boolean(day.has_unknown_timing),
+      pendingNote: pendingNoteFor(day),
       confidence: day.timing_evidence?.confidence || 'official',
       sources: unique(events.flatMap(toSources)),
       events: events.map(e => ({ provider: providerZh(e.provider || ''), status: e.status || '', display: e.windows.length ? windowsDisplay(e.windows) : '', sources: unique(toSources(e)) })),

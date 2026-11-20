@@ -184,7 +184,10 @@ export default function LabStrikeCard({ card, prev, next, ctx, highlighted, atte
         {/* When: one line, whatever the number of windows */}
         <div className="mt-4 flex flex-col items-center text-center" style={{ fontFamily: NUM }}>
           {pending ? (
-            <p className={TYPE.page} style={{ color: C.text2, fontFamily: SANS }}>{tx(lang, '时段待公布', 'Hours to be announced')}</p>
+            <>
+              <p className={TYPE.page} style={{ color: C.text2, fontFamily: SANS }}>{tx(lang, '时段待公布', 'Hours to be announced')}</p>
+              {card.pendingNote && <p className={`mt-1.5 max-w-[300px] ${TYPE.label}`} style={{ color: C.text3, fontFamily: SANS }}>{tx(lang, card.pendingNote.zh, card.pendingNote.en)}</p>}
+            </>
           ) : overnight ? (
             <Journey lang={lang}
               start={(prev ? prev : card).windows.find(w => w.end_kind === 'end_of_service' || (w.end && w.end >= '23:59'))?.start ?? '00:00'}

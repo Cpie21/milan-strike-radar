@@ -60,7 +60,8 @@ export function selectGuaranteePolicy(record:StrikeRecord,profiles:Profile[]=ope
   if(p.operator==='AIR_CAMPANIA' && /manutenzione|amministrativ|appalt|pulizi|support|non direttamente connesso/i.test(text))return;
   if(p.operator==='ARRIVA_BERGAMO' && (/aeroport|airport|Lecco|funivi/i.test(text) || !f.lineScope?.value.networkNames.length && !/Bergamo Trasporti/i.test(text)))return;
   if(p.operator==='GTT_TORINO' && record.category==='BUS' && !/urban|suburban/i.test(text)) return;
-  if(record.category==='TRAIN' && (f.passengerImpact?.value!=='DIRECT_SERVICE' || !['RAIL_OPERATOR','RAIL_CREW'].includes(f.scopeType.value) || /\bRFI\b|\bDOIT\b|FS SECURITY|Trenord|Italo|appalt|pulizi|infrastruttur/i.test(text))) return;
+  // RAIL_GENERAL: the whole rail workforce, Trenitalia's staff included.
+  if(record.category==='TRAIN' && (f.passengerImpact?.value!=='DIRECT_SERVICE' || !['RAIL_OPERATOR','RAIL_CREW','RAIL_GENERAL'].includes(f.scopeType.value) || /\bRFI\b|\bDOIT\b|FS SECURITY|Trenord|Italo|appalt|pulizi|infrastruttur/i.test(text))) return;
   const {weekday,holiday,...policy}=p;
   const windows=holiday&&italianHoliday(record.date)?holiday:weekday;
   // An explicit dated operator notice can override a usual rule. Never label

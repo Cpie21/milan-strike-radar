@@ -54,6 +54,8 @@ export type ModeCard = {
   guaranteeKind: 'GUARANTEED_SERVICE' | 'PROTECTED_FLIGHTS';
   lines: string[];
   unknownTiming: boolean;
+  // Why no hours yet, from MIT's wording (lib/strikeTiming pendingTimingReason).
+  pendingNote?: { zh: string; en: string } | null;
   confidence: string;
   sources: Source[];
   events: { provider: string; status: string; display: string; sources: Source[] }[];

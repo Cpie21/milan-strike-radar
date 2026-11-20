@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { fetchMitIpv4, mitConnectionFailure } from './mitTransport';
 import { fetchMitRelay, mitRelayConfigured, type MitAcquisition } from './mitRelay';
-import { excludedPassengerModes, generalModesPending, isGeneralDeclaration, restrictedTpl } from './transportDeclaration';
+import { declarationExclusions, generalModesPending, isGeneralDeclaration, restrictedTpl } from './transportDeclaration';
 import { METRO_CITY_TAGS } from './strikeSources';
 import { eavDepartmentModes } from './operatorDepartments';
 import { parseStrikeTiming, scopeTiming } from './strikeTiming';
@@ -526,7 +526,7 @@ function resolveCategories(provider: string, sector: string, modalita = '', note
     departments.forEach(mode => categories.add(mode));
   }
   // An excluded mode does not exclude the other transport modes of a general strike.
-  for (const mode of excludedPassengerModes(context)) categories.delete(mode);
+  for (const mode of declarationExclusions({ provider, modalita, note })) categories.delete(mode);
   // A railway company may also run buses. A named road-transport division is
   // not evidence that its train crews are striking.
   if (localTransit && /autolinee|automobilistic|\bGOA\b|operatori di esercizio/i.test(provider) && !/ferroviari[oa]|\bDTF\b/i.test(provider)) categories.delete('TRAIN');
@@ -682,7 +682,7 @@ export function auditSourceCoverage(rawRows: RawStrikeRow[], records: StrikeReco
       }
       continue;
     }
-    if(!modes.length && excludedPassengerModes(row.note).size) {excluded++;continue;}
+    if(!modes.length && declarationExclusions(row).size) {excluded++;continue;}
     issues.push(`Unmodeled passenger declaration: ${row.sourceKey || 'no identity'} | ${row.provider} | ${row.sector}`);
   }
   return {announcements:announcements.length,modeled,excluded,issues};
