@@ -469,3 +469,25 @@ test('pending hours say why, from the MIT wording for that mode', () => {
   assert.equal(pendingTimingReason(['INTERA GIORNATA'], 'SUBWAY').kind, 'WHOLE_SHIFT');
   assert.equal(pendingTimingReason(['4 ORE: DALLE 10.00 ALLE 14.00', ''], 'BUS'), null);
 });
+
+test('MIT date ranges, guarantees and partial 24-hour notices cannot supply strike clocks', () => {
+  for (const text of ['4 ORE: 12-13 NOVEMBRE', '24 ORE DALLE 21.00', 'FASCE GARANTITE DALLE 06.00 ALLE 09.00',
+    'DALLE 21.00 DEL 4/12 ALLE 15.00 DEL 4/12']) {
+    assert.deepEqual(parseStrikeTiming(text, 'BUS', '2026-12-04').windows, [], text);
+  }
+  assert.deepEqual(parseStrikeTiming('DALLE 10 ALLE 12; GARANTITO DALLE 6 ALLE 9', 'BUS').windows, [{start:'10:00',end:'12:00'}]);
+});
+test('pending reasons stay with their sector and declaration', () => {
+  const {pendingTimingReason} = require('../lib/strikeTiming.ts');
+  assert.equal(pendingTimingReason(["TPL: INTERO TURNO; AEREO: VARIE MODALITA"], 'BUS').kind, 'WHOLE_SHIFT');
+  assert.equal(pendingTimingReason(["TPL: INTERO TURNO", "TPL: VARIE MODALITA"], 'BUS'), null);
+});
+
+test('yearless overnight hours follow the same declaration on either side of New Year', () => {
+  const mode = 'DALLE 21.00 DEL 31/12 ALLE 06.00 DEL 01/01';
+  assert.deepEqual(parseStrikeTiming(mode, 'TRAIN', '2026-12-31').windows, [{start:'21:00',end:'24:00'}]);
+  assert.deepEqual(parseStrikeTiming(mode, 'TRAIN', '2027-01-01').windows, [{start:'00:00',end:'06:00'}]);
+  const midnight = parseStrikeTiming(mode.replace('06.00','00.00'), 'TRAIN', '2027-01-01');
+  assert.deepEqual(midnight.explicitDates, ['2026-12-31']);
+  assert.deepEqual(midnight.windows, []);
+});

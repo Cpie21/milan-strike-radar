@@ -72,7 +72,8 @@ test('a failed source clears prior ownership and does not block a different city
  assert.equal(result.records[0].timing_evidence.fields.routeMembership.value.status,'UNAVAILABLE');assert.equal(result.records[1].timing_evidence.fields.routeMembership.value.status,'CURRENT_CATALOG');assert.equal(result.projected,1);assert.equal(warnings.length,1);
  const all=routeCatalogCoverage();assert.equal(all.length,20);assert.ok(all.every(c=>Object.keys(c.modes).length===4&&c.modes.AIRPORT.status==='FLIGHT_EVIDENCE_REQUIRED'));assert.equal(all.find(c=>c.city==='MESSINA').modes.BUS.status,'NO_VERIFIED_CATALOG');
 });
-test('one-line traveller query returns only that relevant potential line',()=>{
+test('one-line traveller query returns only that relevant potential line',t=>{
+ t.mock.timers.enable({apis:['Date'],now:now.getTime()});
  const r=withCatalog(record(),catalog([route('90'),route('91')]));r.timing_evidence.fields.routeMembership.value.checkedAt=new Date().toISOString();
  const out=travellerLineImpacts([r],{region:'MILANO',date,category:'BUS',line:'90'});assert.equal(out.events[0].lineMatch,'POTENTIAL');assert.deepEqual(out.events[0].impact.potentialLines.map(l=>l.displayName),['90']);
 });
@@ -98,7 +99,8 @@ test('additional city directories keep section, tram, employer and exact PDF lin
  const p=directoryCatalog('DIRECTORY_PALERMO','<select><option value="101">Linea 101</option><option value="TRAM1">Linea TRAM1</option><option value="false">Other</option></select>');assert.deepEqual(p.routes.map(r=>r.name),['101','TRAM1']);
  const v=directoryCatalog('DIRECTORY_VERONA','<a href="/flex/cm/pages/ServeAttachment.php/L/IT/file.pdf">orario linea 11 (63 KB)</a><a href="https://evil.test/ServeAttachment.php/a">orario linea 12</a><a href="/news">LINEA 73 - Modifica</a>');assert.deepEqual(v.routes.map(r=>r.name),['11']);
 });
-test('scope without high confidence cannot promote network candidates and fresh dedup cannot borrow older routes',()=>{
+test('scope without high confidence cannot promote network candidates and fresh dedup cannot borrow older routes',t=>{
+ t.mock.timers.enable({apis:['Date'],now:now.getTime()});
  const r=withCatalog(record(),catalog([route('90')]));r.timing_evidence.fields.lineScope.confidence='MEDIUM';const i=buildLineImpact(r,now);assert.deepEqual(i.potentialLines,[]);assert.equal(declaredLineMatch(i,'90'),'UNCONFIRMED');
  const a=withCatalog(record('BUS','ATM'),catalog([route('90')])),b=withCatalog(record('BUS','ATM'),catalog([route('91')]));a.timing_evidence.fields.routeMembership.value.checkedAt=new Date(Date.now()-60000).toISOString();b.timing_evidence.fields.routeMembership.value.checkedAt=new Date().toISOString();
  const out=travellerLineImpacts([a,b],{region:'MILANO',date,category:'BUS'});assert.equal(out.events.length,1);assert.deepEqual(out.events[0].impact.potentialLines.map(l=>l.displayName),['91']);assert.equal(out.events[0].announcements.length,2);

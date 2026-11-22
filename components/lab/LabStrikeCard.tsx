@@ -148,8 +148,8 @@ export default function LabStrikeCard({ card, prev, next, ctx, highlighted, atte
   // Confirmation matters most when it is missing. (Aggregate confidence
   // reads 'reported' whenever any report exists, even beside an operator's
   // own notice, so an official quote outranks it.)
-  const doubt = pending ? tx(lang, '官方未公布时段', 'no official hours yet')
-    : card.confidence === 'conflict' ? tx(lang, '各来源时段不一致', 'sources disagree on hours')
+  const doubt = card.confidence === 'conflict' ? tx(lang, '各来源时段不一致', 'sources disagree on hours')
+    : pending ? tx(lang, '尚未核实时段', 'hours unverified')
       : card.confidence === 'reported' ? tx(lang, '时段来源自报道', 'hours from press reports')
         : card.status === 'UNCERTAIN' ? tx(lang, '官方状态未定', 'status not final') : null;
   const span = timeSpan(card.windows);
@@ -185,7 +185,7 @@ export default function LabStrikeCard({ card, prev, next, ctx, highlighted, atte
         <div className="mt-4 flex flex-col items-center text-center" style={{ fontFamily: NUM }}>
           {pending ? (
             <>
-              <p className={TYPE.page} style={{ color: C.text2, fontFamily: SANS }}>{tx(lang, '时段待公布', 'Hours to be announced')}</p>
+              <p className={TYPE.page} style={{ color: C.text2, fontFamily: SANS }}>{tx(lang, '具体时段待确认', 'Hours to be confirmed')}</p>
               {card.pendingNote && <p className={`mt-1.5 max-w-[300px] ${TYPE.label}`} style={{ color: C.text3, fontFamily: SANS }}>{tx(lang, card.pendingNote.zh, card.pendingNote.en)}</p>}
             </>
           ) : overnight ? (

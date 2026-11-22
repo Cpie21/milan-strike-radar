@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import * as cheerio from 'cheerio';
 import { classifyRegionTags } from './strikeNormalization';
 import { CITIES, resolveCity } from './cities';
-import { parseStrikeTiming, scopeTiming, timingFromWindows } from './strikeTiming';
+import { parseGuaranteeTiming, parseStrikeTiming, scopeTiming, timingFromWindows } from './strikeTiming';
 import { CITY_STRIKE_SOURCES, SUPPLEMENTAL_OPERATOR_SOURCES, AVIATION_STRIKE_SOURCES, NATIONAL_STRIKE_SOURCES, OFFICIAL_STRIKE_HOSTS, METRO_CITY_TAGS, sourceCities, sourceCategory, sourceOperatorNames, assertCitySourceCoverage } from './strikeSources';
 import { mergeEvidenceWindows, numericWindows } from './strikePresentation';
 import { extractLineScope, sourceFact, makeScopeEvidence } from './strikeScope';
@@ -266,7 +266,7 @@ export function parseExternalNotices(html: string, url: string, dates: string[],
     for (const date of eventDates) for (const part of parts) {
       if(!part.dates.includes(date)) continue;
       const candidate=part.text;
-      if (!/\d{1,2}[.:]\d{2}|dalle?\s+\d|inizio\s+(?:del\s+)?servizio/i.test(candidate)) continue;
+      if (!/\d{1,2}[.:]\d{2}|dalle?\s+(?:ore\s+)?\d|inizio\s+(?:del\s+)?servizio/i.test(candidate)) continue;
       const guarantee = /garant|fasce di garanzia|guaranteed|protected/i.test(part.heading + ' ' + candidate) && !/non\s+(?:(?:saranno|essere)\s+)?garant|not guaranteed/i.test(candidate);
       // A lone 24-hour duration without an actual interruption clause is not
       // operational timing, and generic guarantee pages cannot supply dates.
@@ -297,14 +297,14 @@ export function parseExternalNotices(html: string, url: string, dates: string[],
     if(hasParts) {
       const isGuarantee=(p:typeof parts[number])=>/garant|fasce di garanzia|guaranteed|protected/i.test(p.heading+' '+p.text) && !/non\s+(?:(?:saranno|essere)\s+)?garant|not guaranteed/i.test(p.text);
       if(official && !output.length) for(const part of parts.filter(isGuarantee)) for(const date of part.dates) {
-        if(!parseStrikeTiming(part.text).windows.length) continue;
+        if(!parseGuaranteeTiming(part.text).windows.length) continue;
         output.push({date,provider:title+' '+operatorContext+' '+text.slice(0,1000),territory:[title,...knownCities.map(c=>resolveCity(c)?.slug)].join(' '),cities:knownCities,unions:part.unions || text,sector:sourceCategory(url)||title,field_text:parts.filter(p=>p.heading===part.heading && sameUnionContext(p.unions,part.unions) && p.dates.includes(date)).map(p=>p.text).join(' '),section_heading:part.heading,timing:'',status:'',operator_day:!namedUnion,source:sourceFor(url,part.text,checkedAt)});
       }
       for(const notice of output) {
         const clauses=parts.filter(p=>isGuarantee(p) && (p.heading===notice.section_heading || /garan|fasce/i.test(p.heading)) && p.dates.includes(notice.date) && (!namedUnion || sameUnionContext(p.unions,notice.unions)));
         if(clauses.length) {
           notice.guarantee_clauses=clauses.map(p=>p.heading+' '+p.text);
-          notice.guarantee_windows=clauses.flatMap(p=>parseStrikeTiming(p.text).windows);
+          notice.guarantee_windows=clauses.flatMap(p=>parseGuaranteeTiming(p.text).windows);
         }
       }
     }
@@ -378,7 +378,7 @@ export function matchesNotice(notice: ExternalNotice, record: StrikeRecord) {
 
 export function parseExternalWindows(text: string, record: StrikeRecord): EvidenceWindow[] {
   let scoped = scopeTiming(normalize(text).replace(/\bfrom\s+/g,'dalle ').replace(/\bto\s+(?=\d{1,2}[.:]\d{2})/g,'alle ').replace(/not guaranteed/g,'disruptions').replace(/[–—]/g, '-').replace(/\b(\d{1,2}),(\d{2})\b/g,'$1:$2'), record.category);
-  scoped=scoped.replace(/non\s+(?:(?:saranno|essere)\s+)?garantit[ioea]/g,'disruptions').replace(/sino\s+a|fino\s+a/g,'a');
+  scoped=scoped.replace(/non\s+(?:(?:saranno|essere)\s+)?garantit[ioea]/g,'disruptions').replace(/\b(?:sino|fino)\s+(?=a\b|alle?\b)/g,'');
   scoped=scoped.replace(/dopo\s+le\s+(\d{1,2})(?:[.:](\d{2}))?\s*,?\s*(?:a|al|alle?|fino al)\s+termine\s+(?:del\s+)?servizio/g,(_,h,m)=>`dalle ${h}:${m || '00'} a termine servizio`);
   if (/garanti|fasce di garanzia|guaranteed|protected|ultimi scioperi|ipotizz|presum/i.test(scoped)) return [];
   const metroOnly = /metropolitan|\bmetro\b/.test(scoped) && !/superficie|autobus|\bbus\b|\btram\b/.test(scoped);
@@ -389,7 +389,7 @@ export function parseExternalWindows(text: string, record: StrikeRecord): Eviden
     scoped = modeLabels.filter(m => record.category === 'SUBWAY' ? /metropolitan/.test(m[1]) : !/metropolitan/.test(m[1])).map(m => { const index = modeLabels.indexOf(m); return scoped.slice(m.index! + m[0].length, modeLabels[index + 1]?.index ?? scoped.length); }).join(' / ');
   }
   // Operator clauses may contain a whole-hour endpoint, e.g. dalle 8:45 alle 15.
-  scoped = scoped.replace(/\bdalle?\s+(?:ore\s+)?(\d{1,2})(?![\d.:])\s+alle?\s+(?:ore\s+)?(\d{1,2})(?![\d.:])/g, 'dalle $1:00 alle $2:00');
+  scoped = scoped.replace(/\bdalle?\s+(?:ore\s+)?(\d{1,2})(?![\d.:])\s+(?=alle?\s+(?:ore\s+)?\d)/g, 'dalle $1:00 ');
   scoped = scoped.replace(/\bdalle?\s+(?:ore\s+)?(\d{1,2})(?![\d.:])\s+a\s+(fine\s+servizio)/g, 'dalle $1:00 a $2');
   const ops = recordOperators(record);
   // ATM/NET calendars contain Monza, Trezzo and Como with different hours.

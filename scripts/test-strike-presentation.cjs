@@ -175,3 +175,10 @@ test('generic official pages do not fetch unrelated PDF documents',async()=>{
  global.fetch=async input=>{const url=String(input);if(url.endsWith('manual.pdf'))downloaded=true;return new Response(url.includes('trenitalia.com')?'<main><h1>Treni garantiti in caso di sciopero</h1><a href="/manual.pdf">Manuale privacy</a></main>':'<main>News</main>',{headers:{'content-type':'text/html'}});};
  try{await enrichStrikeTiming([row({region:'NATIONAL',category:'TRAIN',provider:'Trenitalia',raw_payload:{...row().raw_payload,provider:'Trenitalia',sector:'Ferroviario'}})],[],new Date('2029-12-29T12:00:00Z'));assert.equal(downloaded,false);}finally{global.fetch=original;}
 });
+
+test('operator article accepts whole hours with ore and retains nonzero end minutes', () => {
+ const html=article('Milano','dalle ore 8 fino alle ore 12:30');
+ const notices=parseExternalNotices(html,'https://www.atm.it/it/sciopero',['2030-03-01']);
+ assert.deepEqual(applyTimingEvidence(row(),notices).timing_evidence.windows,[clock('08:00','12:30')]);
+ assert.deepEqual(parseExternalWindows('dalle ore 8 alle ore 12',row()),[clock('08:00','12:00')]);
+});

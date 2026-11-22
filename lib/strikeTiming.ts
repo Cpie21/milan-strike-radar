@@ -25,21 +25,27 @@ export function scopeTiming(text: string, category?: TimingCategory) {
 
 // Why a declared strike has no clock hours, read from MIT's own wording for
 // this mode, so a card says what is missing instead of a bare "pending".
-// Never invents hours. Operators must announce service levels to the public
-// at least five days ahead (Law 146/1990, art. 2(6)).
-export type PendingReason = { kind: 'WHOLE_SHIFT' | 'LOCAL' | 'NOT_FILED'; zh: string; en: string };
+export type PendingReason = { kind: 'WHOLE_SHIFT' | 'LOCAL' | 'NOT_FILED' | 'DURATION'; zh: string; en: string };
 export function pendingTimingReason(texts: string[], category: TimingCategory): PendingReason | null {
+  if (texts.length > 1) {
+    const reasons = texts.map(text => pendingTimingReason([text], category));
+    return reasons.every(reason => reason?.zh === reasons[0]?.zh) ? reasons[0] : null;
+  }
   const own = texts.map(t => scopeTiming(t || '', category)).join(' / ').toUpperCase();
-  const local = category === 'BUS' || category === 'SUBWAY';
-  if (/MODALIT[AÀ]'?\s+NON\s+COMUNICAT/.test(own)) return { kind: 'NOT_FILED', zh: '工会尚未向交通部登记这一领域的具体罢工方式', en: 'The unions have not yet filed how this sector will strike' };
+
+  if (/MODALIT[AÀ]'?\s+NON\s+COMUNICAT/.test(own)) return { kind: 'NOT_FILED', zh: '交通部公告尚未列出这一交通类别的具体安排', en: 'The ministry notice gives no arrangements for this transport sector' };
   // A sector list can end in one shared "...: varie modalità" for all of them.
-  const shared = !/\d/.test(own) && /MODALIT[AÀ]'?\s+TERRITORIALI|VARIE\s+MODALIT/.test(texts.join(' / ').toUpperCase());
-  if (/MODALIT[AÀ]'?\s+TERRITORIALI|VARIE\s+MODALIT/.test(own) || shared) return { kind: 'LOCAL', zh: '各地时段不同，由当地运营方公布，按规定至少提前 5 天', en: 'Hours differ by city and come from the local operator, at least 5 days ahead by law' };
+  const shared = texts.some(text => text.split(';').some(clause =>
+    /(?:^|[,/\s])(?:TPL|TRASPORTO PUBBLICO LOCALE)\s*,[^:;]*:\s*VARIE\s+MODALIT/i.test(clause)
+  )) && (category === 'BUS' || category === 'SUBWAY');
+  if (/MODALIT[AÀ]'?\s+TERRITORIALI|VARIE\s+MODALIT/.test(own) || shared) return { kind: 'LOCAL', zh: '公告只说明各地分别安排，具体时段以当地运营方通知为准', en: 'Arrangements vary locally. Check the operator’s notice for exact hours.' };
   if (/INTERA\s+(?:PRESTAZIONE|GIORNATA)|INTERO\s+TURNO/.test(own)) return {
     kind: 'WHOLE_SHIFT',
-    zh: local ? '罢工持续整个班次，具体停运时段以运营方公告为准，按规定至少提前 5 天公布' : '罢工持续整个班次，具体停运时段以运营方公告为准',
-    en: local ? 'The strike covers the whole shift; exact hours come from the operator, at least 5 days ahead by law' : 'The strike covers the whole shift; exact hours come from the operator',
+    zh: '公告写明覆盖整个工作班次，未列具体起止时间',
+    en: 'The notice covers the whole work shift and gives no clock times.',
   };
+  const duration = own.trim().match(/^(\d{1,2})\s*ORE[.\s]*$/);
+  if (duration) return { kind: 'DURATION', zh: `公告写明持续 ${duration[1]} 小时，未列起止时间`, en: `The notice gives a duration of ${duration[1]} hours without start or end times.` };
   return null;
 }
 
@@ -71,9 +77,24 @@ export function timingFromWindows(windows: TimeWindow[], fallback = '时段待�
   };
 }
 
+function normalizeTimingText(text: string) {
+  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[，,](?=\d{2}\b)/g, ':').replace(/[–—]/g, '-').replace(/\b(\d{1,2}[.:]\d{2})\s*\/\s*(\d{1,2}[.:]\d{2})\b/g,'$1 - $2').toUpperCase().replace(/\b(?:FINO|SINO)\s+(?=ALLE?\s)/g, '');
+}
+
 export function parseStrikeTiming(text: string, category?: TimingCategory, dateIso?: string) {
-  const scoped = scopeTiming(text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[，,](?=\d{2}\b)/g, ':').replace(/[–—]/g, '-').replace(/\b(\d{1,2}[.:]\d{2})\s*\/\s*(\d{1,2}[.:]\d{2})\b/g,'$1 - $2'), category).toUpperCase();
-  const fallbackHours = scoped.match(/\b(\d+)\s*ORE\b/)?.[1];
+  const scoped = scopeTiming(normalizeTimingText(text), category);
+  return parseClockClauses(scoped, dateIso);
+}
+
+export function parseGuaranteeTiming(text: string) {
+  return parseClockClauses(normalizeTimingText(text), undefined, true);
+}
+
+function parseClockClauses(scoped: string, dateIso?: string, guarantee = false) {
+  // A protected service clause describes running services. Discard its ranges
+  // before looking for interruption hours in the same declaration.
+  const interruption = guarantee ? scoped : scoped.split(';').filter(clause => !/GARAN(?:T|Z)/.test(clause)).join(';');
+  const fallbackHours = interruption.match(/\b(\d+)\s*ORE\b/)?.[1];
   const windows: TimeWindow[] = [];
   const explicitDates = new Set<string>();
   const year = Number(dateIso?.slice(0, 4)) || new Date().getFullYear();
@@ -86,11 +107,13 @@ export function parseStrikeTiming(text: string, category?: TimingCategory, dateI
   let dateSpecific = false;
   let attemptedRange = false;
   // A whole work shift identifies a day, not numeric operating hours.
-  for (const match of scoped.matchAll(/\b(?:INTERA\s+(?:PRESTAZIONE|GIORNATA(?:\s+DI\s+LAVORO)?)|INTERO\s+TURNO)\s+(?:DEL|IL)\s+(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?/g)) {
+  for (const match of interruption.matchAll(/\b(?:INTERA\s+(?:PRESTAZIONE|GIORNATA(?:\s+DI\s+LAVORO)?)|INTERO\s+TURNO)\s+(?:DEL|IL)\s+(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?/g)) {
     const day=iso(match[1],match[2],match[3]);if(day){explicitDates.add(day);dateSpecific=true;}
   }
-  for (const match of scoped.matchAll(range)) {
+  for (const match of interruption.matchAll(range)) {
     attemptedRange = true;
+    // Bare numbers in dates, route identifiers or a day range are not clocks.
+    if (!match[2] && !match[7] && !/^DALLE?\s/.test(match[0]) && !/\sALLE?\s/.test(match[0])) continue;
     let start = `${match[1].padStart(2, '0')}:${match[2] || '00'}`;
     let end = `${match[6].padStart(2, '0')}:${match[7] || '00'}`;
     if (minutes(start) >= 1440 || minutes(end) > 1440 || Number(match[2] || 0) > 59 || Number(match[7] || 0) > 59) continue;
@@ -98,15 +121,20 @@ export function parseStrikeTiming(text: string, category?: TimingCategory, dateI
     if (Boolean(match[3]) !== Boolean(match[8])) continue;
     if (start === end && !match[3]) continue;
     if (match[3] && match[4] && match[8] && match[9]) {
-      const from = iso(match[3], match[4], match[5]);
-      let to = iso(match[8], match[9], match[10]);
-      if (!from || !to || (from === to && start === end)) continue;
-      if (to < from && !match[10]) to = `${year + 1}${to.slice(4)}`;
-      if (to < from || (Date.parse(to) - Date.parse(from)) / 86400000 > 31) continue;
+      const crossesYear = Number(match[4]) === 12 && Number(match[9]) === 1;
+      const viewingJanuary = dateIso?.slice(5, 7) === '01';
+      const firstYear = match[5] ? Number(match[5]) : match[10] ? Number(match[10]) - Number(crossesYear) : year - Number(crossesYear && viewingJanuary);
+      const from = iso(match[3], match[4], String(firstYear));
+      const to = iso(match[8], match[9], match[10] || String(firstYear + Number(crossesYear)));
+      if (!from || !to || to < from || (from === to && start >= end) || (Date.parse(to) - Date.parse(from)) / 86400000 > 31) continue;
       const cursor = new Date(`${from}T12:00:00Z`);
-      for (let i = 0; i < 32 && cursor.toISOString().slice(0, 10) <= to; i++, cursor.setUTCDate(cursor.getUTCDate() + 1)) explicitDates.add(cursor.toISOString().slice(0, 10));
+      while (cursor.toISOString().slice(0, 10) <= to) {
+        const day = cursor.toISOString().slice(0, 10);
+        if (day < to || end !== '00:00') explicitDates.add(day);
+        cursor.setUTCDate(cursor.getUTCDate() + 1);
+      }
       dateSpecific = true;
-      if (dateIso && (dateIso < from || dateIso > to)) continue;
+      if (dateIso && (dateIso < from || dateIso > to || (dateIso === to && end === '00:00'))) continue;
       if (dateIso && from !== to) {
         if (dateIso !== from) start = '00:00';
         if (dateIso !== to) end = '24:00';
@@ -118,7 +146,7 @@ export function parseStrikeTiming(text: string, category?: TimingCategory, dateI
   // not an exact 24:00 endpoint. Likewise a work shift is not a clock interval.
   const unresolved = /FINE\s+(?:SERVIZIO|TURNO)|INIZIO\s+(?:SERVIZIO|TURNO)|DA\s+DEFINIRE|NON\s+SPECIFICAT/.test(scoped);
   // Only an unqualified full day is a midnight-to-midnight window.
-  if (!windows.length && !dateSpecific && !attemptedRange && !unresolved && /\b24\s*ORE\b/.test(scoped) && !/FINO\s+A|VARIE|MODALIT|TURNO/.test(scoped)) windows.push({ start: '00:00', end: '24:00' });
+  if (!windows.length && !dateSpecific && !attemptedRange && !unresolved && /^\s*24\s*ORE[.\s]*$/.test(interruption) && interruption === scoped) windows.push({ start: '00:00', end: '24:00' });
   return {
     ...timingFromWindows(unresolved ? [] : windows, fallbackHours ? `${fallbackHours}小时（时段待公布）` : '时段待公布'),
     dateSpecific,
