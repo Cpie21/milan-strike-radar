@@ -215,6 +215,11 @@ export function parseExternalNotices(html: string, url: string, dates: string[],
   // boundaries so "2030</h1><p>USB" does not become the unknown union "2030USB".
   body.find('h1,h2,h3,p,li,div,td,br').append(' ');
   const text = body.text().replace(/\s+/g, ' ').trim();
+  const isAtmLineSection = (heading: string) => normalize(heading).trim() === 'linee atm';
+  // This ATM notice template also publishes separate hours for the Como funicular.
+  const mixedAtmNetwork = new URL(url).hostname === 'www.atm.it' &&
+    body.find('h2,h3').toArray().some(el => isAtmLineSection($(el).text()));
+  const inOperatorSection = (heading: string) => !mixedAtmNetwork || isAtmLineSection(heading);
   const knownCities = sourceCities(url);
   const official = OFFICIAL_HOSTS.has(new URL(url).hostname);
   const operatorContext = official ? sourceOperatorNames(url) : '';
@@ -244,7 +249,8 @@ export function parseExternalNotices(html: string, url: string, dates: string[],
     body.find('h2,h3,p,li,pre').each((_,el)=>{
       if (/^h[23]$/.test(el.tagName)) {
         heading=$(el).text();
-        if(/linee|funicolare|aeroport|rete|servizio.*(?:a|di|per) /i.test(heading)) sectionCities=classifyRegionTags({providerText:heading,sectorText:sourceCategory(url)});
+        if (mixedAtmNetwork && isAtmLineSection(heading)) sectionCities=['MILANO'];
+        else if(/linee|funicolare|aeroport|rete|servizio.*(?:a|di|per) /i.test(heading)) sectionCities=classifyRegionTags({providerText:heading,sectorText:sourceCategory(url)});
         cityByHeading.set(heading,sectionCities);
         if(names.test(heading)) unionContext=heading;
         const scopedDates=dates.filter(d=>exactDate(heading,d));if(scopedDates.length)dateContext=scopedDates;
@@ -263,11 +269,18 @@ export function parseExternalNotices(html: string, url: string, dates: string[],
     // date + operator-wide announcements without named unions cover that day.
     const namedUnion=names.test(text);
     const hasParts = /garant|fasce|guaranteed|protected/i.test(text);
+    const deniedService = /\bnon\s+(?:(?:saranno|sono|sia|essere|viene|vengono)\s+)?garant|\bnot\s+guaranteed/i;
+    const strikeClause = /\bsciopero\s+(?:si\s+svolger|si\s+articol|sar[aà]|inizier)|(?:durante|negli orari)\s+(?:dello\s+|lo\s+)?sciopero/i;
+    const isGuarantee = (part: typeof parts[number]) => {
+      if (!inOperatorSection(part.heading) || deniedService.test(part.text) || strikeClause.test(part.text)) return false;
+      const affirmative = /garant|fasce di garanzia|guaranteed|protected/i;
+      return affirmative.test(part.text) || (!deniedService.test(part.heading) && !strikeClause.test(part.heading) && affirmative.test(part.heading));
+    };
     for (const date of eventDates) for (const part of parts) {
-      if(!part.dates.includes(date)) continue;
+      if(!part.dates.includes(date) || !inOperatorSection(part.heading)) continue;
       const candidate=part.text;
       if (!/\d{1,2}[.:]\d{2}|dalle?\s+\d|inizio\s+(?:del\s+)?servizio/i.test(candidate)) continue;
-      const guarantee = /garant|fasce di garanzia|guaranteed|protected/i.test(part.heading + ' ' + candidate) && !/non\s+(?:(?:saranno|essere)\s+)?garant|not guaranteed/i.test(candidate);
+      const guarantee = isGuarantee(part);
       // A lone 24-hour duration without an actual interruption clause is not
       // operational timing, and generic guarantee pages cannot supply dates.
       if (guarantee || /ultimi scioperi|precedent[ei] scioperi/i.test(candidate)) continue;
@@ -283,7 +296,7 @@ export function parseExternalNotices(html: string, url: string, dates: string[],
     // Official scope-only clauses are useful even before operational hours
     // are published. Keep the same date/union/heading fences as timing facts.
     if(official) for(const part of parts) for(const date of part.dates) {
-      if(!eventDates.includes(date) || /ultimi scioperi|precedent[ei] scioperi|motivazioni|motivi dello sciopero/i.test(part.heading+' '+part.text))continue;
+      if(!eventDates.includes(date) || !inOperatorSection(part.heading) || /ultimi scioperi|precedent[ei] scioperi|motivazioni|motivi dello sciopero/i.test(part.heading+' '+part.text))continue;
       const fieldText=parts.filter(p=>p.heading===part.heading && sameUnionContext(p.unions,part.unions) && p.dates.includes(date)).map(p=>p.text).join(' ');
       if(!/\bline[ae]\b|intera\s+rete|servizi di linea/i.test(fieldText))continue;
       const cities=cityByHeading.get(part.heading) || knownCities;
@@ -295,7 +308,6 @@ export function parseExternalNotices(html: string, url: string, dates: string[],
     // Guarantees belong to the same dated union/mode section, never the
     // whole page. A dated notice with only guarantees can still verify fields.
     if(hasParts) {
-      const isGuarantee=(p:typeof parts[number])=>/garant|fasce di garanzia|guaranteed|protected/i.test(p.heading+' '+p.text) && !/non\s+(?:(?:saranno|essere)\s+)?garant|not guaranteed/i.test(p.text);
       if(official && !output.length) for(const part of parts.filter(isGuarantee)) for(const date of part.dates) {
         if(!parseStrikeTiming(part.text).windows.length) continue;
         output.push({date,provider:title+' '+operatorContext+' '+text.slice(0,1000),territory:[title,...knownCities.map(c=>resolveCity(c)?.slug)].join(' '),cities:knownCities,unions:part.unions || text,sector:sourceCategory(url)||title,field_text:parts.filter(p=>p.heading===part.heading && sameUnionContext(p.unions,part.unions) && p.dates.includes(date)).map(p=>p.text).join(' '),section_heading:part.heading,timing:'',status:'',operator_day:!namedUnion,source:sourceFor(url,part.text,checkedAt)});
@@ -338,6 +350,9 @@ export function matchesNotice(notice: ExternalNotice, record: StrikeRecord) {
   const city = resolveCity(record.region);
   const territory = normalize(notice.territory + ' ' + notice.provider);
   const publisherCities = sourceCities(notice.source.url);
+  // A city/operator notice may supply a city projection, never nationwide
+  // public-transit hours. Otherwise every city without a variant inherits it.
+  if (record.region === 'NATIONAL' && ['BUS', 'SUBWAY'].includes(record.category) && publisherCities.length) return false;
   if (city && publisherCities.length && !publisherCities.includes(city.tag)) return false;
   if (city && notice.cities?.length && !notice.cities.includes(city.tag)) return false;
   if (notice.source.url === record.source_url && notice.source.authority === 'official' && notice.provider === record.raw_payload?.provider) return true;
@@ -377,7 +392,8 @@ export function matchesNotice(notice: ExternalNotice, record: StrikeRecord) {
 }
 
 export function parseExternalWindows(text: string, record: StrikeRecord): EvidenceWindow[] {
-  let scoped = scopeTiming(normalize(text).replace(/\bfrom\s+/g,'dalle ').replace(/\bto\s+(?=\d{1,2}[.:]\d{2})/g,'alle ').replace(/not guaranteed/g,'disruptions').replace(/[–—]/g, '-').replace(/\b(\d{1,2}),(\d{2})\b/g,'$1:$2'), record.category);
+  // "In compliance with guarantee bands" qualifies the strike, not its stated hours.
+  let scoped = scopeTiming(normalize(text).replace(/\bnel rispetto delle fasce(?: orarie)? di garanzia\b/g, '').replace(/\bfrom\s+/g,'dalle ').replace(/\bto\s+(?=\d{1,2}[.:]\d{2})/g,'alle ').replace(/not guaranteed/g,'disruptions').replace(/[–—]/g, '-').replace(/\b(\d{1,2}),(\d{2})\b/g,'$1:$2'), record.category);
   scoped=scoped.replace(/non\s+(?:(?:saranno|essere)\s+)?garantit[ioea]/g,'disruptions').replace(/sino\s+a|fino\s+a/g,'a');
   scoped=scoped.replace(/dopo\s+le\s+(\d{1,2})(?:[.:](\d{2}))?\s*,?\s*(?:a|al|alle?|fino al)\s+termine\s+(?:del\s+)?servizio/g,(_,h,m)=>`dalle ${h}:${m || '00'} a termine servizio`);
   if (/garanti|fasce di garanzia|guaranteed|protected|ultimi scioperi|ipotizz|presum/i.test(scoped)) return [];

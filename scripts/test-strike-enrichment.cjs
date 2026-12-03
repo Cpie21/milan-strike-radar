@@ -255,3 +255,49 @@ test('past sourced operator guarantee profiles survive even without a secondary 
   assert.deepEqual(result.guarantee_windows,old.guarantee_windows);
   assert.deepEqual(result.timing_evidence.fields.guaranteeEvidenceWindows,old.timing_evidence.fields.guaranteeEvidenceWindows);
 });
+
+test('ATM Milan December 4 notice scopes its clocks to Linee ATM and excludes Como', () => {
+  const date = '2026-12-04';
+  const official = 'https://www.atm.it/it/ViaggiaConNoi/InfoTraffico/Pagine/Sciopero4dic.aspx';
+  const html = `<main><article><h2>Sciopero generale nazionale venerdì 4 dicembre</h2>
+  <p>Venerdì 4 dicembre i sindacati USB e AL COBAS hanno proclamato uno sciopero generale a livello nazionale.</p>
+  <h3>Linee ATM</h3><p>Le nostre linee potrebbero non essere garantite <strong>dalle 8:45 alle 15 e dopo le 18, fino al termine del servizio.</strong></p>
+  <h3>Funicolare Como-Brunate</h3><p>Il servizio potrebbe non essere garantito dalle 8:30 alle 16:30 e dopo le 19:30, fino al termine del servizio.</p>
+  </article></main>`;
+  const notices = parseExternalNotices(html, official, [date], '2026-12-03T22:04:00Z', true);
+  assert.equal(notices.length, 1);
+  assert.deepEqual(notices[0].cities, ['MILANO']);
+  const national = record({date, category:'BUS', region:'NATIONAL', raw_payload:{...record().raw_payload,provider:'SCIOPERO GENERALE CATEGORIE PUBBLICHE E PRIVATE',unions:'USB / AL COBAS'}});
+  assert.equal(matchesNotice(notices[0], national), false);
+  assert.deepEqual(projectCityStrikeNotices([national], [national], notices).find(r=>r.region==='MILANO' && r.category==='BUS')?.timing_evidence?.windows, expected);
+  assert.deepEqual(notices[0].guarantee_windows || [], []);
+});
+
+test('TPER local interruption is neither a nationwide time nor a guarantee', () => {
+  const date = '2026-12-04';
+  const official = 'https://www.tper.it/sciopero4dicembre2026';
+  const html = `<main><article><h2>Sciopero generale nazionale di venerdì 4 dicembre 2026</h2><p>Per venerdì 4 dicembre 2026 i sindacati CUB hanno indetto uno sciopero.</p>
+  <h3>SERVIZI DI BUS TPER DI BOLOGNA E FERRARA NON GARANTITI DALLE ORE 8.30 ALLE ORE 16.30 E DALLE ORE 19.30 A FINE SERVIZIO</h3>
+  <p>Lo sciopero è stato indetto a livello nazionale.</p>
+  <h3>Per il personale viaggiante TPER lo sciopero si svolgerà, nel rispetto delle fasce di garanzia, dalle ore 8.30 alle ore 16.30 e dalle ore 19.30 a fine servizio.</h3>
+  <h3>Negli orari di sciopero i servizi di trasporto non saranno garantiti.</h3>
+  <p>Per il bacino di Bologna saranno garantite le corse dalle ore 16.30 alle 19.30.</p>
+  </article></main>`;
+  const notices = parseExternalNotices(html, official, [date], '2026-12-03T22:04:00Z', true);
+  const national = record({date, category:'BUS', region:'NATIONAL', raw_payload:{...record().raw_payload,provider:'SCIOPERO GENERALE CATEGORIE PUBBLICHE E PRIVATE',unions:'CUB'}});
+  const local = {...national,region:'BOLOGNA'};
+  assert.ok(notices.some(n=>matchesNotice(n, local)));
+  assert.ok(notices.every(n=>!matchesNotice(n, national) && !matchesNotice(n, {...national,region:'MILANO'})));
+  assert.ok(notices.every(n=>!(n.guarantee_windows || []).some(w=>w.start==='08:30' || w.start==='19:30')));
+  const qualifier = notices.find(n=>n.timing.includes('nel rispetto'));
+  assert.ok(qualifier);
+  assert.deepEqual(parseExternalWindows(qualifier.timing,local), [{start:'08:30',end:'16:30',end_kind:'clock'},{start:'19:30',end:null,end_kind:'end_of_service'}]);
+});
+
+test('incomplete timing evidence falls back to the default scope without breaking city feeds', () => {
+  const {filterStrikesForRegion} = require('../components/utils.ts');
+  const input = record({category:'BUS', timing_evidence:{fields:{}, windows:expected, sources:[], conflicts:[], confidence:'official'}});
+  const result = aggregateStrikes(filterStrikesForRegion([input],'MILANO'),'MILANO');
+  assert.equal(result.length, 1);
+  assert.deepEqual(result[0].timing_evidence.windows,expected);
+});

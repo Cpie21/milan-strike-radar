@@ -142,7 +142,7 @@ export function makeScopeEvidence(row: {provider:string; note:string; sector:str
 }
 
 export function scopeOf(row: {timing_evidence?: TimingEvidence|null; provider?:string; region?:string; scopeType?:ScopeType; category?:string}) {
-  return row.scopeType || row.timing_evidence?.fields?.scopeType.value || (row.category==='TRAIN'?railScope(row.provider || ''):aviationScope(row.provider || '',row.region || ''));
+  return row.scopeType || row.timing_evidence?.fields?.scopeType?.value || (row.category==='TRAIN'?railScope(row.provider || ''):aviationScope(row.provider || '',row.region || ''));
 }
 export function sourceFact<T>(value:T, source:TimingSource):FieldEvidence<T> {
   return {value,confidence:source.authority==='official'?'HIGH':'MEDIUM',source:source.authority==='official'?'OPERATOR_OFFICIAL':'REPORTED',method:source.authority==='official'?'OFFICIAL':'CODE',url:source.url,excerpt:source.excerpt};
