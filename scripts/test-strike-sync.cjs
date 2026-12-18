@@ -154,6 +154,7 @@ test('an excluded region does not hide a national strike', () => {
   assert.equal(classifyRegionTag({ regionText: 'Italia', provinceText: 'Tutte', providerText: 'PERSONALE SOC. ENAV APT LINATE' }), 'MILANO');
 });
 
+const liveTable = '<table><tbody><tr data-stato="In Programma" data-inizio="09/10/2026" data-fine="09/10/2026" data-categoria="PERSONALE ATM DI MILANO" data-settore="Trasporto pubblico locale" data-note="" data-modalita="24 ORE" data-rilevanza="Locale" data-sindacato="USB" data-regione="Lombardia" data-provincia="Milano" data-proclamazione="01/09/2026"></tr></tbody></table>';
 test('fetch uses HTTPS, bypasses cache, has a timeout and retries transient failures', async () => {
   const original = global.fetch;
   let attempts = 0;
@@ -162,7 +163,7 @@ test('fetch uses HTTPS, bypasses cache, has a timeout and retries transient fail
     assert.equal(options.cache, 'no-store');
     assert.ok(options.signal instanceof AbortSignal);
     attempts += 1;
-    return attempts === 1 ? new Response('unavailable', { status: 503 }) : new Response(table([row]));
+    return attempts === 1 ? new Response('unavailable', { status: 503 }) : new Response(liveTable);
   };
   try {
     assert.equal((await fetchAndFilter()).length, 1);
@@ -272,19 +273,27 @@ test('unknown timings and new cities do not receive Milan guarantee windows', ()
   }
 });
 
-test('archive lookback posts a Rome date range and preserves withdrawal status', async () => {
+test('archive lookback sends ISO dates and requests all states, including withdrawals', async () => {
   const { fetchRecentRows } = require('../lib/strikeSync.ts');
   const original = global.fetch;
   global.fetch = async (url, options) => {
-    assert.ok(url.endsWith('/ricerca'));
-    assert.equal(options.method, 'POST');
-    assert.equal(options.body.get('dataInizio'), '26/09/2026');
-    assert.equal(options.body.get('dataFine'), '01/01/2027');
-    assert.equal(options.body.get('stato'), '0');
-    return new Response(table([]));
+    const {pathname,searchParams}=new URL(url);
+    assert.equal(pathname,'/scioperi');
+    assert.equal(options.method, 'GET');
+    assert.equal(searchParams.get('dataInizio'), '2026-09-26');
+    assert.equal(searchParams.get('dataFine'), '2027-01-01');
+    assert.equal(searchParams.get('stato'), 'all');
+    return new Response(liveTable.replace('In Programma','Revocato'));
   };
-  try { assert.deepEqual(await fetchRecentRows('2026-10-03'), []); }
+  try { assert.equal((await fetchRecentRows('2026-10-03'))[0].sourceStatus,'Revocato'); }
   finally { global.fetch = original; }
+});
+
+test('rejects partial, shifted or unknown register pages', () => {
+  const {parseRegisterPage}=require('../lib/mitRegister.ts');
+  for(const bad of [liveTable.replace('data-note','alt'), liveTable.replace('In Programma','Unexpected'), liveTable+'<a rel="next">more</a>',liveTable.replace('</tbody>','<tr></tr></tbody>'),'<table></table>']) assert.throws(()=>parseRegisterPage(bad,1));
+  assert.throws(()=>parseRegisterPage(liveTable,2));
+  assert.equal(primaryLifecycle({...usbPostponement.general,note:'',sourceStatus:'Revocato (include le azioni di revoca, sospensione e differimento)'},'TRAIN').action,'CHANGED');
 });
 
 test('source upsert replaces stale time in the original row, preserves ID, and applies cancellation', async () => {

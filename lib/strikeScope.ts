@@ -1,3 +1,4 @@
+import { MIT_URL } from './mitUrl';
 import type { TimingEvidence, TimingSource } from './strikeEvidence';
 import { CITIES, resolveCity } from './cities';
 import { scopeTiming, timingSections } from './strikeTiming';
@@ -108,11 +109,15 @@ export function extractLineScope(text: string): string[] | 'ALL_LINES' | 'UNKNOW
 }
 
 export function makeScopeEvidence(row: {provider:string; note:string; sector:string; modalita:string; sourceUrl?:string; rawRegion?:string; province?:string; rilevanza?:string}, region: string, category: string, windows: {start:string;end:string}[], guarantees: {start:string;end:string}[] = []): ScopeEvidence {
-  const url=row.sourceUrl || 'https://scioperi.mit.gov.it/mit2/public/scioperi';
+  const url=row.sourceUrl || MIT_URL;
   const fact=<T>(value:T, known=true, excerpt=row.provider):FieldEvidence<T>=>({value,confidence:known?'HIGH':'UNKNOWN',source:known?'MIT':'UNKNOWN',method:'CODE',...(known?{url,excerpt}:{})});
   const pendingMode=generalModesPending(row).includes(category as import('./transportDeclaration').PassengerMode);
   const restriction=['BUS','SUBWAY'].includes(category)?restrictedTpl(row.note):null;
-  const scope=pendingMode?'UNKNOWN':category==='AIRPORT'?aviationScope(row.provider,region):category==='TRAIN'?railScope(row.provider,row):'UNKNOWN';
+  const nationalMulti = region==='NATIONAL' && /^plurisettoriale$/i.test(row.sector);
+  const scope=pendingMode?'UNKNOWN'
+    :nationalMulti && category==='AIRPORT' && timingSections(row.modalita).some(s=>s.label==='AEREO')?'NATIONAL_AVIATION'
+    :nationalMulti && category==='TRAIN' && timingSections(row.modalita).some(s=>s.label==='FERROVIARIO')?'RAIL_GENERAL'
+    :category==='AIRPORT'?aviationScope(row.provider,region):category==='TRAIN'?railScope(row.provider,row):'UNKNOWN';
   const projected=classifyRegionTags({regionText:row.rawRegion,provinceText:row.province,providerText:row.provider,sectorText:row.sector,noteText:row.note,relevanceText:row.rilevanza});
   const projection=restriction ? restriction.cities : pendingMode && category==='SUBWAY' && resolveCity(region) ? [region] : projected.includes('NATIONAL') ? CITIES.map(c=>c.tag) : projected.filter(tag=>Boolean(resolveCity(tag)));
   const declared={region:row.rawRegion || '',province:row.province || '',relevance:row.rilevanza || ''};

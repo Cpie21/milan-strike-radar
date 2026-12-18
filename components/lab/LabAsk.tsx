@@ -6,11 +6,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Observed } from './Telemetry';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ArrowCounterClockwise, ArrowUp, CaretDown, CaretRight, Check, Export, ThumbsDown, ThumbsUp, WarningCircle } from '@phosphor-icons/react';
-import { FRESH_MS } from '../../lib/syncHealth';
+import { FRESH_MS, syncServeable } from '../../lib/syncHealth';
 import { LedBoard, LedFace, type Mood } from './Led';
 import type { AskResult, Fact, Hints, Judged, StageEvent } from '../../lib/ask/pipeline';
 import { dayLabel, modeName, statusLine, tx, windowsText, type Lang, type Mode, type ModeCard } from '../../lib/lab/model';
-import { addDaysIso } from '../../lib/romeDate';
+import { addDaysIso, romeTodayIso } from '../../lib/romeDate';
 import { providerEnRule, providerZh } from '../../lib/providerZh';
 import { Roll } from './Roll';
 import { translateProvider } from '../i18n';
@@ -82,6 +82,20 @@ export type AskState = ReturnType<typeof useAsk>;
 export const DAILY_QUESTIONS = 5;
 const QUOTA_KEY = 'lab_ask_quota';
 const CACHE_KEY = 'lab_ask_cache';
+
+// A stale-but-serveable publication also has a last_success on the 503 status response.
+async function sameRelease(lastSync: string | null, day: string, signal: AbortSignal) {
+  if (!lastSync || !syncServeable(lastSync)) return false;
+  try {
+    const res = await fetch('/api/sync-status', { cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]) });
+    if (res.status !== 200 && res.status !== 503) return false;
+    const status = await res.json();
+    return day === romeTodayIso() && lastSync === status?.last_success?.completed_at && syncServeable(lastSync);
+  } catch {
+    return false;
+  }
+}
+
 function readQuota(today: string) {
   try {
     const q = JSON.parse(localStorage.getItem(QUOTA_KEY) || '{}');
@@ -123,8 +137,8 @@ export function useAsk({ region, lang, today, onOpenDate, attentionActive = true
 
   const go = (date: string, path: string, originId: string | null = currentRequest.current) => { track('ai_result_day_opened', { request_id: originId, region }); setOpen(false); onOpenDate(date, path); };
 
-  // Answers are kept for the session: asking the same thing again, or
-  // reopening the last answer, never spends another question.
+  // History is a record of prior answers. Session reuse additionally requires
+  // the same Rome day and a successful release check at the time of the ask.
   const keyOf = (q: string, h: Hints) => `${region}|${q.toLowerCase().replace(/\s+/g, ' ')}|${JSON.stringify(h)}`;
   const remember = (key: string, value: { stages: StageEvent[]; result: AskResult; requestId?: string }) => {
     try {
@@ -162,8 +176,14 @@ export function useAsk({ region, lang, today, onOpenDate, attentionActive = true
     track('ai_query_submitted', { request_id: id, region, language: lang, input_source: source, parent_request_id: source === 'refinement' ? parentId : null, query_length: q.length, has_date_hint: !!next.date, has_range_hint: !!next.range, has_mode_hint: !!next.modes?.length });
     // Supersede an old stream before checking cache/quota too.
     abort.current?.abort(); currentRequest.current = id;
-    const cached = recall(keyOf(q, next));
-    if (cached) {
+    const controller = new AbortController();
+    abort.current = controller;
+    const day = romeTodayIso();
+    const cacheKey = `${day}|${keyOf(q, next)}`;
+    const cached = recall(cacheKey);
+    const reuse = cached?.result?.kind === 'result' && await sameRelease(cached.result.lastSync, day, controller.signal);
+    if (controller.signal.aborted || currentRequest.current !== id) return;
+    if (cached && reuse) {
       track('ai_cache_hit', { request_id: id, answer_origin_id: cached.requestId ?? null, region });
       const meta = { request_id: id, result_source: 'cache', duration_ms: 0 };
       setResultMeta(meta);
@@ -175,9 +195,7 @@ export function useAsk({ region, lang, today, onOpenDate, attentionActive = true
     // Answering a clarification continues the held question; anything else
     // is a new one, as the server counts it.
     const sent = q === asked && Object.keys(next).length ? token.current : null;
-    if (!sent && readQuota(today) >= DAILY_QUESTIONS) { previousAttempt.current = { id, failed: true }; track('ai_query_blocked', { request_id: id, error_code: 'device_daily_limit' }); setAsked(q); setOpen(true); setBusy(false); setResult(null); setStages([]); setError('daily'); return; }
-    const controller = new AbortController();
-    abort.current = controller;
+    if (!sent && readQuota(day) >= DAILY_QUESTIONS) { previousAttempt.current = { id, failed: true }; track('ai_query_blocked', { request_id: id, error_code: 'device_daily_limit' }); setAsked(q); setOpen(true); setBusy(false); setResult(null); setStages([]); setError('daily'); return; }
     setAsked(q); setHints(next); setOpen(true); setBusy(true); setStages([]); setResult(null); setError(null); setTrace(false);
     (document.activeElement as HTMLElement | null)?.blur();
     let terminal = false;
@@ -219,13 +237,13 @@ export function useAsk({ region, lang, today, onOpenDate, attentionActive = true
             else token.current = null;
             // A question is used up only when it is answered, and once.
             if (answered && (!sent || !counted.current)) {
-              const count = readQuota(today) + 1;
-              try { localStorage.setItem(QUOTA_KEY, JSON.stringify({ date: today, used: count })); } catch { /* ignore */ }
+              const count = readQuota(day) + 1;
+              try { localStorage.setItem(QUOTA_KEY, JSON.stringify({ date: day, used: count })); } catch { /* ignore */ }
               setUsed(count);
             }
             if (answered) counted.current = true;
             setResult(event.result);
-            if (event.result.kind === 'result' || event.result.kind === 'clarify') remember(keyOf(q, next), { stages: seen, result: event.result, requestId: id });
+            if (event.result.kind === 'result') remember(cacheKey, { stages: seen, result: event.result, requestId: id });
             if (event.result.kind === 'result') keep({ key: keyOf(q, next), q, hints: next, result: event.result, stages: seen, requestId: id, at: Date.now() });
             if (event.result.kind === 'navigate') setTimeout(() => go(event.result.date, event.result.path), 700);
           } else if (event.type === 'error') {

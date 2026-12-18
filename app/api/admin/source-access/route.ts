@@ -3,7 +3,8 @@ import { NextResponse } from 'next/server';
 import { fetchCgsse } from '../../../../lib/cgsseTls';
 import { fetchToscanaNotice } from '../../../../lib/toscanaAirportNotices';
 import { fetchMitIpv4 } from '../../../../lib/mitTransport';
-import { parseStrikeHtml, syncDateWindow } from '../../../../lib/strikeSync';
+import { mitPageUrl, parseRegisterPage } from '../../../../lib/mitRegister';
+import { MIT_URL } from '../../../../lib/mitUrl';
 import { probeSourceNetwork } from '../../../../lib/sourceNetworkProbe';
 
 export const runtime = 'nodejs';
@@ -12,8 +13,8 @@ export const maxDuration = 40;
 
 // Fixed public sources only. This read-only diagnostic never touches the DB or AI.
 const sources = [
-  ['MIT_UPCOMING_IPV4','https://scioperi.mit.gov.it/mit2/public/scioperi'],
-  ['MIT_HISTORY_IPV4','https://scioperi.mit.gov.it/mit2/public/scioperi/ricerca'],
+  ['MIT_UPCOMING_IPV4',MIT_URL],
+  ['MIT_HISTORY_IPV4',MIT_URL],
   ['CGSSE', 'https://cgsse.it/calendario-scioperi/dettaglio-sciopero/381401'],
   ['TOSCANA_AEROPORTI', 'https://www.toscana-aeroporti.com/it/news/'],
   ['CTM', 'https://www.ctmcagliari.it/comunicati/'],
@@ -36,11 +37,10 @@ export async function GET(request: Request) {
     try {
       if(source==='MIT_UPCOMING_IPV4'||source==='MIT_HISTORY_IPV4') {
         const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Rome',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-        const window=syncDateWindow(today),it=(date:string)=>date.split('-').reverse().join('/');
-        const options:RequestInit=source==='MIT_HISTORY_IPV4'?{method:'POST',body:new URLSearchParams({dataInizio:it(window.start),dataFine:it(window.end),settore:'0',rilevanza:'0',stato:'0',categoria:'',sindacato:'',submit:'Ricerca'})}:{};
-        const response=await fetchMitIpv4(url,options,AbortSignal.timeout(12000));
+        const target = mitPageUrl(source==='MIT_HISTORY_IPV4'?'history':'upcoming',today,1);
+        const response=await fetchMitIpv4(target,{},AbortSignal.timeout(12000));
         if(!response.ok)return {source,url,status:'HTTP_ERROR',http:response.status,elapsedMs:Date.now()-start};
-        const html=await response.text(),rows=parseStrikeHtml(html);
+        const html=await response.text(),{rows}=parseRegisterPage(html,1);
         return {source,url,status:'READABLE',records:rows.length,bytes:Buffer.byteLength(html),elapsedMs:Date.now()-start};
       }
       if (source === 'TOSCANA_AEROPORTI') {

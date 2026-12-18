@@ -1,3 +1,4 @@
+import { MIT_URL } from '../../../lib/mitUrl';
 import { scopeTitle, scopeOf, railTitle, indirectRail, geographyContext } from '../../../lib/strikeScope';
 import { resolveCity, cityPath } from '../../../lib/cities';
 import { readCityStrikes, romeToday } from '../../../lib/strikeQuery';
@@ -56,7 +57,8 @@ export async function GET(request: NextRequest) {
         const catDisplay = strike.category==='AIRPORT'?scopeTitle(scopeOf(strike)):strike.category==='TRAIN'?railTitle(scopeOf(strike)):labels[strike.category] || categoryMap[strike.category] || strike.category;
         const detailUrl = `${SUBSCRIPTION_ORIGIN}${pagePath}?date=${strike.date}`;
         const lifecycle = strike.timing_evidence?.fields?.lifecycle?.value;
-        const statusLabel = strike.status === 'CANCELLED' ? lifecycle ? lifecycleLabel(lifecycle, 'zh') : '已取消' : '';
+        const changed = strike.strike_events?.some(e=>e.timing_evidence?.fields?.lifecycle?.value.action==='CHANGED');
+        const statusLabel = changed ? '原安排有变，状态待核对' : strike.status === 'CANCELLED' ? lifecycle ? lifecycleLabel(lifecycle, 'zh') : '已取消' : '';
         const description = [
             `城市: ${regionLabel}`, `罢工主体: ${strike.provider}`,
             ...(statusLabel ? [`状态: ${statusLabel}`, ...(lifecycle ? [`状态依据: ${lifecycle.statement}`] : [])] : []),
@@ -78,13 +80,14 @@ export async function GET(request: NextRequest) {
                 `时段信息: ${strike.timing_evidence.confidence === 'official' ? '官方公告' : strike.timing_evidence.confidence === 'conflict' ? '来源冲突，待核实' : '外部公告，以运营商最新通知为准'}`,
                 ...strike.timing_evidence.sources.map((source: { url: string; name: string }) => `时段来源: ${source.name} ${source.url}`),
             ] : []),
-            `官方来源: ${strike.source_url || 'https://scioperi.mit.gov.it/mit2/public/scioperi'}`,
+            `官方来源: ${strike.source_url || MIT_URL}`,
             '', `查看受影响线路和详情: ${detailUrl}`,
         ].join('\n');
         lines.push('BEGIN:VEVENT',
             `UID:strike-${strike.id}-${strike.category}-${regionTag}@milanstrikeradar.com`,
             `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').split('.')[0]}Z`);
-        if (strike.status === 'CANCELLED') lines.push('STATUS:CANCELLED');
+        if (changed) lines.push('STATUS:TENTATIVE');
+        else if (strike.status === 'CANCELLED') lines.push('STATUS:CANCELLED');
         lines.push(`DTSTART;VALUE=DATE:${dateStr}`, `DTEND;VALUE=DATE:${nextDateStr}`,
             `SUMMARY:${escapeCalendarText(`${statusLabel ? `[${statusLabel}] ` : ''}${regionLabel}${catDisplay}${catDisplay.includes('罢工')?'':'罢工'}`)}`,
             `DESCRIPTION:${escapeCalendarText(description)}`, `URL:${detailUrl}`, 'END:VEVENT');

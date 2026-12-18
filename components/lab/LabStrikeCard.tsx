@@ -1,4 +1,6 @@
 'use client';
+import { MIT_URL } from '../../lib/mitUrl';
+
 
 import { useRef, useState } from 'react';
 import { Observed } from './Telemetry';
@@ -19,7 +21,7 @@ import { trackSource } from '../../utils/analytics';
 import PixelWall, { type WallLink } from './wall/PixelWall';
 
 const TITLE: Record<Mode, [string, string]> = { TRAIN: ['火车罢工', 'Train strike'], SUBWAY: ['地铁罢工', 'Metro strike'], BUS: ['公交罢工', 'Bus strike'], AIRPORT: ['机场罢工', 'Airport strike'] };
-const MIT = 'https://scioperi.mit.gov.it/mit2/public/scioperi';
+const MIT = MIT_URL;
 const ENAC = 'https://www.enac.gov.it/trasporto-aereo/diritto-alla-mobilita/scioperi-nel-trasporto-aereo/prestazioni-minime-garantite/';
 const RELEVANCE: Record<string, [string, string]> = { Nazionale: ['全国', 'National'], Regionale: ['大区', 'Regional'], Provinciale: ['省级', 'Provincial'], Locale: ['本地', 'Local'], Aziendale: ['企业内', 'Company'] };
 

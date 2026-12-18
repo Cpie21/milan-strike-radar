@@ -1,4 +1,6 @@
 'use client';
+import { MIT_URL } from '../lib/mitUrl';
+
 
 import { strikeTimeline, windowsDisplay, type StrikeEvent } from '../lib/strikePresentation';
 import { evidenceTimeLabel, type TimingEvidence } from '../lib/strikeEvidence';
@@ -738,7 +740,7 @@ export default function StrikeCard({ strike, isDark, language = 'zh' }: { strike
 
             {/* All source attribution stays inside the original bottom section. */}
             <div className={`w-full text-center py-4 px-6 border-t ${isDark ? 'border-white/20 text-white/50' : 'border-[#94A3B8] text-[#94A3B8]'}`}>
-                <a href={strike.source_url || "https://scioperi.mit.gov.it/mit2/public/scioperi"} target="_blank" rel="noopener noreferrer" className="text-[10px] font-bold tracking-[0.5px] underline underline-offset-2">
+                <a href={strike.source_url || MIT_URL} target="_blank" rel="noopener noreferrer" className="text-[10px] font-bold tracking-[0.5px] underline underline-offset-2">
                     {pickText(language, '来源: 意大利交通部官网 (MIT) ➔', 'Source: Italian Ministry of Transport (MIT) →')}
                 </a>
                 {guaranteeSource==='STANDARD_RULE' && <div className="mt-2"><a className="text-[10px] underline underline-offset-2" href="https://www.enac.gov.it/trasporto-aereo/diritto-alla-mobilita/scioperi-nel-trasporto-aereo/prestazioni-minime-garantite/" target="_blank" rel="noopener noreferrer">{pickText(language,'常规保护规则：ENAC','Standard protection rules: ENAC')} ↗</a></div>}

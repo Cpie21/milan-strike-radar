@@ -5,7 +5,7 @@ import { optionalSyncStage } from '../../../../lib/syncStageBudget';
 import { attachLineImpacts } from '../../../../lib/lineImpact';
 import { revalidatePath, revalidateTag } from 'next/cache';
 import { NextResponse } from 'next/server';
-import { fetchAndFilter, fetchRecentRows, syncDateWindow, transformRows, upsertToSupabase, auditSourceCoverage, type StrikeRecord } from '../../../../lib/strikeSync';
+import { fetchAndFilter, fetchRecentRows, syncDateWindow, transformRows, upsertToSupabase, auditSourceCoverage, type StrikeRecord, type RawStrikeRow } from '../../../../lib/strikeSync';
 import { serverDatabase } from '../../../../lib/strikeQuery';
 import { enrichStrikeTiming } from '../../../../lib/strikeEnrichment';
 import { reviewStrikeSemantics } from '../../../../lib/strikeSemanticReview';
@@ -29,7 +29,7 @@ export async function GET(request: Request): Promise<NextResponse> {
   const optionalDeadline=Date.now()+250000; // reserve at least 50s for database writes/log closure
   let runId: string | undefined;
   try {
-    const db = serverDatabase();
+    const db = serverDatabase({fresh:true});
     const { data: runs, error: startError } = await db.rpc('begin_strike_sync');
     if (startError) throw new Error(`Cannot record sync run: ${startError.message}; apply migration first`);
     const run = runs?.[0];
@@ -39,10 +39,17 @@ export async function GET(request: Request): Promise<NextResponse> {
     const window = syncDateWindow(today);
     const acquisition:MitAcquisition[]=[];
     const acquired=(receipt:MitAcquisition)=>{acquisition.push(receipt);};
-    const [upcoming, recent] = await Promise.all([fetchAndFilter(today,acquired), fetchRecentRows(today,acquired)]);
+    const evidence = {day:today, pages:acquisition, upcoming:[] as RawStrikeRow[], history:[] as RawStrikeRow[]};
+    const [upcoming, recent] = await Promise.all([
+      fetchAndFilter(today,acquired,evidence.upcoming), fetchRecentRows(today,acquired,evidence.history),
+    ]);
+    const known = new Set(recent.map(r=>r.sourceKey));
+    if (!recent.length || !upcoming.length || upcoming.some(r =>
+      r.date.split('/').reverse().join('-') <= window.end && !known.has(r.sourceKey))) {
+      throw new Error('MIT views incomplete or inconsistent; publication blocked');
+    }
     const rawRows = [...upcoming, ...recent];
-    // Processing an empty valid table is successful, unlike a missing/error table.
-    let records: StrikeRecord[] = rawRows.length ? (await transformRows(rawRows)).map(record => ({ ...record, last_seen_at: run.started_at })) : [];
+    let records:StrikeRecord[] = (await transformRows(rawRows)).map(record => ({ ...record, last_seen_at: run.started_at }));
     const warnings: string[] = [];
     // Future facts are always rechecked. Past operational snapshots may survive
     // a source outage only when the exact identity and MIT declaration match.
@@ -65,21 +72,30 @@ export async function GET(request: Request): Promise<NextResponse> {
     const schedules=await optionalSyncStage('scheduled times',optionalDeadline,105000,warnings,()=>enrichScheduledServiceTimes(records,warnings),()=>({records,complete:0,feeds:0}));
     const memberships=await optionalSyncStage('route membership',optionalDeadline,85000,warnings,()=>enrichPotentialRouteCatalogs(schedules.records,warnings),()=>({records:schedules.records,catalogs:0,projected:0}));
     records=attachFollowUpPlans(attachLineImpacts(propagatePrimaryLifecycle(preserveHistoricalEvidence(memberships.records,prior || [],today),prior || [])));
+    // The combined register status withdraws the old schedule, but does not
+    // distinguish cancellation from postponement. Never export a definite
+    // cancellation or recover old clocks from optional enrichment for it.
+    records=records.map(record=>record.timing_evidence?.fields?.lifecycle?.value.action==='CHANGED'
+      ? {...record,status:'UNCERTAIN',strike_windows:[],guarantee_windows:[]} : record);
     const coverage=auditSourceCoverage(rawRows,records);
+    if(coverage.issues.some(issue=>issue.startsWith('Unmodeled passenger'))) {
+      throw new Error('Incomplete passenger coverage; publication blocked');
+    }
     warnings.push(...coverage.issues);
-    const upserted = records.length ? await upsertToSupabase(records, db, warnings) : 0;
+    const upserted = records.length;
     const unknownTiming = records.filter(record => record.status !== 'CANCELLED' && !record.strike_windows.length && !record.timing_evidence?.windows.length).length;
-    const { data: retired, error: finishError } = await db.rpc('finish_strike_sync', {
-      run_id: runId, window_start: window.start, window_end: window.end,
-      fetched_count: rawRows.length, upserted_count: upserted, unknown_count: unknownTiming,
-      run_warnings: warnings,
+    const { data: retired, error: finishError } = await db.rpc('publish_strike_snapshot', {
+      batch_id:runId, payload:records, evidence, fetched_count:rawRows.length, unknown_count:unknownTiming, run_warnings:warnings,
     });
-    if (finishError) throw new Error(`Cannot finish sync log: ${finishError.message}`);
-    CITIES.forEach(city => revalidatePath(cityPath(city.tag)));
-    revalidatePath('/[region]', 'page');
-    revalidatePath('/api/strikes');
-    revalidatePath('/api/calendar');
-    revalidateTag('strikes', { expire: 0 });
+    if (finishError) throw new Error('Cannot publish MIT snapshot: '+finishError.message);
+    // A committed release is already readable under its new cache key.
+    try {
+      CITIES.forEach(city => revalidatePath(cityPath(city.tag)));
+      revalidatePath('/[region]', 'page');
+      revalidatePath('/api/strikes');
+      revalidatePath('/api/calendar');
+      revalidateTag('strikes', { expire: 0 });
+    } catch { console.warn('[sync-strikes] cache invalidation deferred',runId); }
     console.log('[sync-strikes]', JSON.stringify({ runId, acquisition, fetched: rawRows.length, upserted, unknownTiming, retired, coverage, enriched: enrichment.enriched, sourcesChecked: enrichment.sourcesChecked, conflicts: enrichment.conflicts, semantic:semantic.stats, semanticEnabled:semantic.enabled, verification:'verification' in enrichment?enrichment.verification:undefined, warnings }));
     return NextResponse.json({ success: true, runId, acquisition, fetched: rawRows.length, upserted, unknownTiming, retired, coverage, enriched: enrichment.enriched, sourcesChecked: enrichment.sourcesChecked, conflicts: enrichment.conflicts, transit:{profilesApplied:transit.profilesApplied,routeCatalogs:transit.routeCatalogs,serviceSchedules:schedules.complete,scheduleFeeds:schedules.feeds,membershipCatalogs:memberships.catalogs,membershipProjections:memberships.projected},semantic:semantic.stats, semanticEnabled:semantic.enabled, verification:'verification' in enrichment?enrichment.verification:undefined, warningCount: warnings.length });
   } catch (error) {

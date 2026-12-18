@@ -1,3 +1,4 @@
+import { MIT_URL } from './mitUrl';
 import { request as httpsRequest } from 'node:https';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import type { TLSSocket } from 'node:tls';
@@ -6,9 +7,9 @@ import { SOURCE_USER_AGENT } from './sourceRequest';
 // Fixed public HEAD requests only: distinguish DNS/TCP/TLS/HTTP without
 // downloading strike facts, following redirects or accepting caller targets.
 const targets = [
-  { name: 'MIT_HTTPS', url: 'https://scioperi.mit.gov.it/mit2/public/scioperi' },
-  { name: 'MIT_TLS12', url: 'https://scioperi.mit.gov.it/mit2/public/scioperi', tls12: true },
-  { name: 'MIT_HTTP_REDIRECT', url: 'http://scioperi.mit.gov.it/mit2/public/scioperi' },
+  { name: 'MIT_HTTPS', url: MIT_URL },
+  { name: 'MIT_TLS12', url: MIT_URL, tls12: true },
+  { name: 'MIT_HTTP_REDIRECT', url: 'http://scioperi.mit.gov.it/scioperi' },
   { name: 'MINISTRY_CONTROL', url: 'https://www.mit.gov.it/' },
   { name: 'UNION_CONTROL', url: 'https://www.cgil.it/strumenti/scioperi-e-vertenze' },
 ] as const;

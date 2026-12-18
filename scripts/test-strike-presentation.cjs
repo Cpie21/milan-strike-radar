@@ -48,7 +48,7 @@ test('official register is trimmed, preserves administrative Tutte and remains s
 });
 test('official record uses category-specific original clocks and validates dates and links',()=>{
  const raw={provider:'SCIOPERO GENERALE',sector:'Plurisettoriale',modalita:'FERROVIARIO: DALLE 09.01 ALLE 17.00 / APPALTI FERROVIARI: SECONDO MEZZO TURNO / TPL: 4 ORE VARIE MODALITA',proclamationDate:'31/02/2026',sourceUrl:'https://user:password@scioperi.mit.gov.it/mit2/public/scioperi'};
- const train=officialStrikeRecord(raw,'TRAIN','2026-10-14');assert.deepEqual(train.windows,[clock('09:01','17:00')]);assert.equal(train.proclaimed,null);assert.equal(train.url,'https://scioperi.mit.gov.it/mit2/public/scioperi');
+ const train=officialStrikeRecord(raw,'TRAIN','2026-10-14');assert.deepEqual(train.windows,[clock('09:01','17:00')]);assert.equal(train.proclaimed,null);assert.equal(train.url,'https://scioperi.mit.gov.it/scioperi');
  assert.deepEqual(officialStrikeRecord(raw,'BUS','2026-10-14').windows,[]);
  assert.equal(officialStrikeRecord({...raw,proclamationDate:'29/02/2028'},'TRAIN','2028-10-14').proclaimed,'2028-02-29');
  for(const p of [null,[],false,'bad',{}])assert.equal(officialStrikeRecord(p,'TRAIN','2026-10-14'),null);

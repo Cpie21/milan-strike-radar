@@ -1,7 +1,7 @@
 import { AiBudgetError } from '../aiBudget';
 import { cityPath, resolveCity } from '../cities';
 import { addDaysIso } from '../romeDate';
-import { readCityStrikes, romeToday, serverDatabase } from '../strikeQuery';
+import { readCityStrikes, readSyncState, romeToday, type SyncState } from '../strikeQuery';
 import { cardGuaranteeWindows, lineScopeLabels } from '../strikeCardEvidence';
 import { windowsDisplay } from '../strikePresentation';
 import { geographyContext, indirectRail, type ScopeType } from '../strikeScope';
@@ -231,11 +231,6 @@ function applyHints(parsed: ParsedQuery, hints: Hints): { scopeBy: By } {
   return { scopeBy: 'rule' };
 }
 
-async function lastSuccessfulSync() {
-  const { data } = await serverDatabase().from('strike_sync_runs').select('completed_at').eq('status', 'success').order('completed_at', { ascending: false }).limit(1).maybeSingle();
-  return data?.completed_at ?? null;
-}
-
 type EventRow = {
   id?: string | number;
   source_key?: string;
@@ -249,11 +244,11 @@ type EventRow = {
 };
 type DayRow = EventRow & { date: string; category: Mode; affected_lines?: string[]; strike_events?: EventRow[]; scopeType?: string; lineScope?: 'ALL_LINES' | 'SPECIFIC_LINES' | 'UNKNOWN' };
 
-async function loadCandidates(cityTags: string[], from: string, to: string): Promise<Candidate[]> {
+async function loadCandidates(cityTags: string[], from: string, to: string, sync: SyncState): Promise<Candidate[]> {
   const seen = new Set<string>();
   const out: Candidate[] = [];
   for (const tag of cityTags) {
-    const scoped = filterStrikesForRegion(await readCityStrikes(tag, from), tag);
+    const scoped = filterStrikesForRegion(await readCityStrikes(tag, from, sync), tag);
     const rows = scoped as unknown as EventRow[];
     const nationalIds = new Set(rows.filter(r => String(r.region).toUpperCase() === 'NATIONAL').map(r => String(r.source_key || r.id)));
     for (const row of aggregateStrikes(scoped, tag) as unknown as DayRow[]) {
@@ -261,7 +256,7 @@ async function loadCandidates(cityTags: string[], from: string, to: string): Pro
       const events = row.strike_events?.length ? row.strike_events : [row];
       for (const event of events) {
         const national = nationalIds.has(String(event.source_key || event.id));
-        const key = `${event.source_key || event.id || event.provider}|${row.date}|${row.category}`;
+        const key = `${event.source_key || event.id || event.provider}|${row.date}|${row.category}|${national ? "NATIONAL" : tag}`;
         if (seen.has(key)) continue;
         seen.add(key);
         const windows: EvidenceWindow[] = event.windows || [];
@@ -310,6 +305,11 @@ export async function runAsk(query: string, pageCity: string, hints: Hints, emit
   const place = unsupportedPlace(query);
   if (place && !parsed.cities.length) {
     return { kind: 'out_of_scope', place, understanding: { query, intent: 'other', intentP: null, scope: parsed.scope, scopeBy: 'default', time: parsed.time, span: null, city: pageCity, cityBy: 'default', modes: [], lines: parsed.lines, purpose: 'unspecified', abroad: parsed.abroad, assumptions: [], fallback: true } };
+  }
+  // Stop before a paid decision when no usable publication can back an answer.
+  const sync = await readSyncState();
+  if (!sync.serveable || !sync.lastSuccessfulSync || !sync.coverageEnd) {
+    throw new Error('Strike synchronization unavailable for Ask');
   }
   let understood: DecisionResult | null = null;
   try {
@@ -381,7 +381,7 @@ export async function runAsk(query: string, pageCity: string, hints: Hints, emit
     ],
   });
 
-  // 2. Branching: decide what is still missing before touching the database.
+  // 2. Branching: decide what is still missing before loading candidate records.
   if (intent === 'other' && (intentAnswer?.p ?? 0) >= 0.6 && !modeSet.size) return { kind: 'out_of_scope', understanding };
   let view: 'trip' | 'day' | 'period' | 'claim';
   if (intent === 'claim_check') view = 'claim';
@@ -397,7 +397,7 @@ export async function runAsk(query: string, pageCity: string, hints: Hints, emit
   if (view === 'trip' && !modeSet.size) return { kind: 'clarify', missing: 'mode', understanding };
 
   // Do not call an empty database result 'clear' outside the sync horizon.
-  const coverage = { from: today, to: addDaysIso(today, 90), reason: 'DATE_OUTSIDE_SYNC_RANGE' as const };
+  const coverage = { from: today, to: sync.coverageEnd, reason: 'DATE_OUTSIDE_SYNC_RANGE' as const };
   const requestedFrom = parsed.scope.kind === 'day' ? parsed.scope.date : parsed.scope.from;
   const requestedTo = parsed.scope.kind === 'day' ? parsed.scope.date : parsed.scope.to;
   if (requestedFrom < coverage.from || requestedTo > coverage.to) return { kind: 'out_of_scope', understanding, coverage };
@@ -409,7 +409,8 @@ export async function runAsk(query: string, pageCity: string, hints: Hints, emit
   const from = parsed.scope.kind === 'day' ? parsed.scope.date : parsed.scope.from;
   const to = parsed.scope.kind === 'day' ? parsed.scope.date : parsed.scope.to;
   const cityTags = [...new Set([city, ...parsed.cities, pageTag])].slice(0, 3);
-  const [all, lastSync] = await Promise.all([loadCandidates(cityTags, from, to), lastSuccessfulSync()]);
+  const lastSync = sync.lastSuccessfulSync;
+  const all = await loadCandidates(cityTags, from, to, sync);
   const wanted = new Set(modeSet.keys());
   const named = namedModes;
   // Trains and buses reach airports, so an airport trip also judges them,

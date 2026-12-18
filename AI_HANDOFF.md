@@ -1,3 +1,11 @@
+## Restore MIT register and atomic publication (Codex, 2026-12-18)
+
+- Base is the deployed fd561d7, including the November fixes missing from main. Do not deploy from main until those commits are reconciled.
+- Upstream moved to the GET register. Require complete upcoming and all-status pages, reconcile by declaration, and downgrade combined change notices to uncertain with no confirmed hours. Multi-sector dates and national scope are tested separately. Public shapes stay compatible. Calendar may return TENTATIVE for unresolved changes. Ask uses the actual coverage end and city-specific evidence. Reads check the publication version, with a bilingual source and retry page beyond the 72h ceiling.
+- Apply 20261218195500_atomic_strike_publication.sql before deploying. It adds service-only strike_publications and publish_strike_snapshot/revert_strike_snapshot. The Supabase function mit-register-v2 uses supabase/functions/mit-official-source/index.ts with JWT verification. The Cloudflare worker source is an alternative, not a deployment dependency.
+- Recovery check: compare domain SHA, signed cron result, sync-status and city feeds. The replay of the Dec 18 batch went from 62 to 66 current rows and back to the same 62 in PGlite. If a batch is invalid, stop new syncs and call public.revert_strike_snapshot with the latest successful run UUID as service_role. Verify freshness and the restored rows. Keep the new fallback UI because the prior source URL fails.
+- Follow-up: verify next scheduled run and physical calendar refresh. Optional enrichment still runs within the cron budget. A separate enrichment queue is outside the restoration.
+
 ## Sync duplicate-row outage fixed in production (Claude, 2026-11-20)
 
 - Outage: www.theitalystrike.com returned 500 (homepage) / 503 (APIs) from 2026-11-18 05:10 UTC, except a short window after the manual 13:45 run. Daily syncs on Nov 18/19/20 failed with `Source upsert failed: ON CONFLICT DO UPDATE command cannot affect row a second time`: a general strike's NATIONAL BUS record also projects SUBWAY for metro cities, colliding with the same declaration's NATIONAL SUBWAY projection. `readCityStrikes` then throws on a failed latest run, so the whole page 500s.

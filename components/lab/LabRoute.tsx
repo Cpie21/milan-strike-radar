@@ -1,3 +1,5 @@
+import DataUnavailable from '../DataUnavailable';
+import { connection } from 'next/server';
 import { CITIES, cityPath, resolveCity } from '../../lib/cities';
 import { addDaysIso } from '../../lib/romeDate';
 import { pendingTimingReason } from '../../lib/strikeTiming';
@@ -96,6 +98,9 @@ function quotesFor(events: StrikeEvent[]): Quote[] {
 // A day with no clock hours says why, from the MIT wording of its live events.
 function pendingNoteFor(day: Aggregated) {
   if (day.timing_evidence?.windows?.length) return null;
+  if (day.strike_events?.some(e => e.timing_evidence?.fields?.lifecycle?.value.action === 'CHANGED')) {
+    return { zh: '原安排已变更，可能撤销、暂停或延期，请核对官方公告', en: 'The original plan changed. Check for withdrawal, suspension or a new date.' };
+  }
   const modes = (day.strike_events || []).filter(e => e.status !== 'CANCELLED').map(e => e.official_record?.mode || '');
   const reason = pendingTimingReason(modes, day.category);
   return reason ? { zh: reason.zh, en: reason.en } : null;
@@ -105,7 +110,11 @@ export default async function LabRoute({ tag }: { tag: string }) {
   const city = resolveCity(tag) || CITIES[0];
   const today = romeToday();
   const from = addDaysIso(today, -7);
-  const raw = await readCityStrikes(city.tag, from);
+  await connection();
+  const sync = await readSyncState().catch(() => null);
+  if (!sync?.serveable) return <DataUnavailable lastSync={sync?.lastSuccessfulSync} />;
+  const raw = await readCityStrikes(city.tag, from, sync).catch(() => null);
+  if (!raw) return <DataUnavailable lastSync={sync.lastSuccessfulSync} />;
   const scoped = filterStrikesForRegion(raw, city.tag);
   const nationalKeys = new Set((scoped as { region?: string; source_key?: string }[]).filter(r => r.region === 'NATIONAL').map(r => r.source_key));
   const days = aggregateStrikes(scoped, city.tag) as unknown as Aggregated[];
@@ -167,7 +176,7 @@ export default async function LabRoute({ tag }: { tag: string }) {
   ]));
 
   // One query for every city's headline, like Apple Weather's city list.
-  const { data: upcoming } = await serverDatabase().from('strikes')
+  const { data: upcoming, error: cityError } = await serverDatabase({fresh:true}).from('strikes')
     .select('id,date,category,provider,region,status,display_time,duration_hours,strike_windows,guarantee_windows,affected_lines,data_source,source_url,source_key,timing_evidence')
     .gte('date', today).neq('status', 'STALE').order('date').limit(5000);
   const cityStatus: Record<string, { today: Mode[]; next: string | null; nextModes: Mode[] }> = {};
@@ -182,7 +191,8 @@ export default async function LabRoute({ tag }: { tag: string }) {
   }
 
   // Healthy, or showing the last good snapshot after a failed run (LabApp says so).
-  const sync = await readSyncState();
+  const latest = await readSyncState().catch(() => null);
+  if (cityError || !latest || latest.lastSuccessfulSync !== sync.lastSuccessfulSync) return <DataUnavailable lastSync={latest?.lastSuccessfulSync} />;
   const lastDate = cards.reduce((last, c) => (c.date > last ? c.date : last), addDaysIso(today, 14));
 
   return (

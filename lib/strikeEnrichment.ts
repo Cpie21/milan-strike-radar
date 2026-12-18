@@ -1,3 +1,4 @@
+import { MIT_URL } from './mitUrl';
 import { easyJetNoticeDocuments } from './easyJetNotices';
 import { orderDiscoveryUrls, type DiscoveryAttempt } from './discoveryRotation';
 import { SOURCE_USER_AGENT } from './sourceRequest';
@@ -479,7 +480,7 @@ export function applyTimingEvidence(record: StrikeRecord, notices: ExternalNotic
   const verificationSources=[...new Map(matched.map(n=>[n.source.url,n.source])).values()];
   result.timing_evidence!.sources=verificationSources;
   if (record.raw_payload && /(?:fine|termine|inizio)\s+(?:del\s+)?servizio/i.test(record.raw_payload.modalita)) {
-    notices = [...notices, { date: record.date, provider: record.raw_payload.provider, territory: record.region, unions: record.raw_payload.unions || '', sector: record.raw_payload.sector, timing: record.raw_payload.modalita, status: record.raw_payload.sourceStatus || '', source: sourceFor(record.source_url || 'https://scioperi.mit.gov.it/mit2/public/scioperi', record.raw_payload.modalita, new Date().toISOString()) }];
+    notices = [...notices, { date: record.date, provider: record.raw_payload.provider, territory: record.region, unions: record.raw_payload.unions || '', sector: record.raw_payload.sector, timing: record.raw_payload.modalita, status: record.raw_payload.sourceStatus || '', source: sourceFor(record.source_url || MIT_URL, record.raw_payload.modalita, new Date().toISOString()) }];
   }
   // Several paragraphs of one operator announcement form one set of windows.
   // Compare entire announcements, rather than treating their paragraphs as
@@ -507,7 +508,7 @@ export function applyTimingEvidence(record: StrikeRecord, notices: ExternalNotic
   const primaryWindows: EvidenceWindow[] = record.strike_windows.map(w => ({ ...w, end_kind: 'clock' }));
   // Union documents add missing sector hours; explicit MIT hours remain above
   // them. Conflicting lower-priority evidence is retained below for review.
-  if(mitKnown && !operators.length && !regulators.length && officials.length)pool=[{notice:{...pool[0].notice,source:sourceFor(record.source_url || 'https://scioperi.mit.gov.it/mit2/public/scioperi',record.raw_payload?.modalita || '',pool[0].notice.source.checked_at)},windows:primaryWindows}];
+  if(mitKnown && !operators.length && !regulators.length && officials.length)pool=[{notice:{...pool[0].notice,source:sourceFor(record.source_url || MIT_URL,record.raw_payload?.modalita || '',pool[0].notice.source.checked_at)},windows:primaryWindows}];
   const groups = new Map<string, typeof candidates>();
   pool.forEach(c => { const key = timeKey(c.windows); groups.set(key, [...(groups.get(key) || []), c]); });
   // A conflict at the same authority cannot be resolved by vote or article order.
@@ -519,7 +520,7 @@ export function applyTimingEvidence(record: StrikeRecord, notices: ExternalNotic
   const aligned = candidates.filter(c => timeKey(c.windows) === timeKey(selected.windows));
   const sources = [...new Map([...aligned.map(c=>c.notice.source),selected.notice.source].map(s=>[s.url,s])).values()];
   // Matching hosts corroborate the transcription; they may share an upstream source.
-  const evidence: TimingEvidence = { fields:updatedFields, windows: selected.windows, confidence: officials.length || mitKnown ? 'official' : new Set(sources.map(s => new URL(s.url).hostname)).size > 1 ? 'corroborated' : 'reported', sources:[...new Map([...verificationSources,...sources].map(s=>[s.url,s])).values()], unions: record.raw_payload?.unions || '', conflicts: [...candidates.filter(c => timeKey(c.windows) !== timeKey(selected.windows)).map(c => ({ url: c.notice.source.url, windows: c.windows })), ...(mitKnown && timeKey(primaryWindows)!==timeKey(selected.windows) ? [{url:record.source_url || 'https://scioperi.mit.gov.it/mit2/public/scioperi',windows:primaryWindows}] : [])] };
+  const evidence: TimingEvidence = { fields:updatedFields, windows: selected.windows, confidence: officials.length || mitKnown ? 'official' : new Set(sources.map(s => new URL(s.url).hostname)).size > 1 ? 'corroborated' : 'reported', sources:[...new Map([...verificationSources,...sources].map(s=>[s.url,s])).values()], unions: record.raw_payload?.unions || '', conflicts: [...candidates.filter(c => timeKey(c.windows) !== timeKey(selected.windows)).map(c => ({ url: c.notice.source.url, windows: c.windows })), ...(mitKnown && timeKey(primaryWindows)!==timeKey(selected.windows) ? [{url:record.source_url || MIT_URL,windows:primaryWindows}] : [])] };
   result.timing_evidence = evidence;
   if(evidence.fields && (officials.length || !mitKnown)) evidence.fields={...evidence.fields,timing:sourceFact(selected.windows,selected.notice.source)};
   if(evidence.fields?.modeApplicability?.value==='GENERAL_NOTICE_PENDING' && officials.length) evidence.fields={...evidence.fields,modeApplicability:sourceFact('EXPLICIT_TRANSPORT',selected.notice.source)};
@@ -633,7 +634,7 @@ export async function enrichStrikeTiming(records: StrikeRecord[], warnings: stri
   // Once an article is known, keep rereading it after it leaves the news index.
   // Only URLs are reused: facts must be extracted again and pass current matching.
   const knownNotices=priorRecords.filter(old=>targets.some(r=>r.source_key===old.source_key&&r.date===old.date&&r.category===old.category)).flatMap(old=>[
-    ...(old.timing_evidence?.sources.filter(source=>source.authority==='official'&&source.url!== 'https://scioperi.mit.gov.it/mit2/public/scioperi'&&allowedSourceUrl(source.url)).map(source=>source.url)||[]),
+    ...(old.timing_evidence?.sources.filter(source=>source.authority==='official'&&source.url!== MIT_URL&&allowedSourceUrl(source.url)).map(source=>source.url)||[]),
     // Discovered official detail pages with no hours must be rechecked after
     // leaving any registered publisher's index. Reuse URLs, never old facts.
     ...previousDiscovery(old),

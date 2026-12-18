@@ -1,3 +1,5 @@
+import { addDaysIso, romeTodayIso } from './romeDate';
+
 export const SYNC_LEASE_MS = 6 * 60_000;
 // Daily cron plus delivery slack: a success older than this is overdue.
 export const FRESH_MS = 26 * 3600_000;
@@ -8,15 +10,18 @@ export function syncHealth(latest: { status: string; started_at: string } | null
   return { healthy: !stale && !timedOut && latest?.status !== 'failed', stale, timedOut: Boolean(timedOut) };
 }
 
-// How long the last successful snapshot is still shown after later runs fail.
-// Strikes in Italian essential services need at least ten days' notice, so a
-// snapshot this old still holds every strike due in the coming week; the page
-// says how old it is (syncHealth stays false) instead of going down.
+// Announcements can change while a refresh is down. Keep the age visible.
+export function syncCoverageEnd(startedAt?: string | null) {
+  if (!startedAt || !Number.isFinite(Date.parse(startedAt))) return undefined;
+  // Match the acquisition window, even across a Rome midnight or a DST change.
+  return addDaysIso(romeTodayIso(new Date(startedAt)), 90);
+}
+
 export const SERVE_CEILING_MS = 72 * 3600_000;
 
 export function syncServeable(lastSuccess?: string | null, now = Date.now()) {
   const at = lastSuccess ? Date.parse(lastSuccess) : NaN;
-  return Number.isFinite(at) && now - at <= SERVE_CEILING_MS;
+  return Number.isFinite(at) && at <= now && now - at <= SERVE_CEILING_MS;
 }
 
 // A running job has not recorded its warnings yet. Keep the last completed

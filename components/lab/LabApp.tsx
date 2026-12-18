@@ -1,4 +1,6 @@
 'use client';
+import { MIT_URL } from '../../lib/mitUrl';
+
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -214,7 +216,7 @@ export default function LabApp({ city, cities, cards, today, from, to, initialDa
         {/* The latest update failed and the page shows the last good snapshot
             (lib/strikeQuery readCityStrikes): say how old it is and where to check. */}
         {!syncHealthy && lastSync && (
-          <a href="https://scioperi.mit.gov.it/mit2/public/scioperi" target="_blank" rel="noopener noreferrer"
+          <a href={MIT_URL} target="_blank" rel="noopener noreferrer"
             className={`mx-4 mb-3 flex items-start gap-2 rounded-[14px] px-3.5 py-2.5 ${TYPE.label}`} style={{ background: C.pendSoft, color: C.pend }}>
             <WarningCircle size={16} weight="bold" className="mt-[1px] shrink-0" />
             <span className="flex-1">{tx(lang,

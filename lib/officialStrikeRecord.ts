@@ -1,3 +1,4 @@
+import { MIT_URL } from './mitUrl';
 import { parseStrikeTiming, type TimingCategory } from './strikeTiming';
 import type { EvidenceWindow } from './strikeEvidence';
 
@@ -7,7 +8,7 @@ export type OfficialStrikeRecord = {
   region: string; province: string; area: string; mode: string;
   proclaimed: string | null; url: string; windows: EvidenceWindow[];
 };
-const MIT_URL = 'https://scioperi.mit.gov.it/mit2/public/scioperi';
+
 const text = (value: unknown) => typeof value === 'string' ? value.slice(0,4000) : '';
 function proclamationDate(value: unknown) {
   const raw=text(value), match=raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
@@ -23,7 +24,7 @@ export function officialStrikeRecord(payload: unknown, category?: string, date?:
   const region=text(raw.rawRegion) || text(raw.region), province=text(raw.province), mode=text(raw.modalita);
   // This is a register link, not an unvalidated arbitrary raw-payload URL.
   let url=MIT_URL;
-  try { const source=new URL(text(raw.sourceUrl)); if(source.protocol==='https:' && source.hostname==='scioperi.mit.gov.it' && !source.username && !source.password && !source.port) url=source.href; } catch { /* use the official index */ }
+  try { const source=new URL(text(raw.sourceUrl)); if(source.protocol==='https:' && source.hostname==='scioperi.mit.gov.it' && !source.username && !source.password && !source.port) url=source.pathname.startsWith('/mit2/') ? MIT_URL : source.href; } catch { /* use the official index */ }
   const supported=['TRAIN','BUS','SUBWAY','AIRPORT'].includes(category || '');
   return {unions:text(raw.unions),workforce:text(raw.provider),sector:text(raw.sector),relevance:text(raw.rilevanza),region,province,
     area:[region,province].filter(Boolean).join(' · '),mode,proclaimed:proclamationDate(raw.proclamationDate),url,

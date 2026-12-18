@@ -1,7 +1,7 @@
 import type { RawStrikeRow, StrikeRecord } from './strikeSync';
 import type { TimingSource } from './strikeEvidence';
 
-export type LifecycleAction = 'POSTPONED' | 'WITHDRAWN' | 'SUSPENDED';
+export type LifecycleAction = 'POSTPONED' | 'WITHDRAWN' | 'SUSPENDED' | 'CHANGED';
 export type LifecycleChange = { action: LifecycleAction; newDate: string | null; statement: string };
 const normalize = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
@@ -33,7 +33,8 @@ export function lifecycleModes(text: string): StrikeRecord['category'][] {
 export function primaryLifecycle(row: RawStrikeRow, category: StrikeRecord['category']): LifecycleChange | null {
   // A terminal state in the source's dedicated status field applies to the
   // declaration. Notes, in contrast, can defer only one of several modes.
-  const statusAction = lifecycleAction(row.sourceStatus || '');
+  const combined = /^Revocato \(include le azioni di revoca, sospensione e differimento\)$/i.test(row.sourceStatus || '');
+  const statusAction = combined ? null : lifecycleAction(row.sourceStatus || '');
   if (statusAction) return { action: statusAction, newDate: replacementDate(row.sourceStatus! + ' ' + row.note, row.date), statement: [row.sourceStatus, row.note].filter(Boolean).join(': ') };
   for (const clause of [row.note, row.modalita].filter(Boolean).join(';').split(/[;\n]|\.(?=\s+[A-Z])/)) {
     const action = lifecycleAction(clause);
@@ -48,7 +49,7 @@ export function primaryLifecycle(row: RawStrikeRow, category: StrikeRecord['cate
     if (exclusion && lifecycleModes(exclusion[1]).includes(category)) continue;
     return { action, newDate: replacementDate(clause, row.date), statement: clause.trim() };
   }
-  return null;
+  return combined ? { action: 'CHANGED', newDate: null, statement: row.sourceStatus! } : null;
 }
 
 function replacementDate(text: string, original: string): string | null {
@@ -74,6 +75,7 @@ export function applyLifecycle(record: StrikeRecord, change: LifecycleChange, so
 }
 
 export function lifecycleLabel(change: LifecycleChange, lang: 'zh' | 'en') {
+  if (change.action === 'CHANGED') return lang === 'zh' ? '原安排有变，状态待核对' : 'Schedule changed, check status';
   return change.action === 'POSTPONED' ? (lang === 'zh' ? `已延期 · ${change.newDate || '新日期待公布'}` : `Postponed · ${change.newDate || 'new date pending'}`) : change.action === 'SUSPENDED' ? (lang === 'zh' ? '已暂停' : 'Suspended') : (lang === 'zh' ? '已撤销' : 'Withdrawn');
 }
 

@@ -1,3 +1,4 @@
+import { MIT_URL } from './mitUrl';
 import { canonicalLineAlias, type LineAliasEvidence } from './canonicalLineAlias';
 import { scopeTitle, type FieldEvidence, type ScopeEvidence } from './strikeScope';
 import type { LineScope } from './lineScope';
@@ -70,7 +71,7 @@ export function buildLineImpact(record:ImpactInput,now=new Date()):DeclaredLineI
   }
   const potentialLinesStatus:DeclaredLineImpact['potentialLinesStatus']=aviation||indirect?'NOT_APPLICABLE':!known||known.confidence!=='HIGH'||conflict?'SCOPE_UNCONFIRMED':potentialLines.length?(kind==='SPECIFIC_LINES'?'RESOLVED':'PARTIAL'):f?.routeMembership?.value.status==='STALE'?'CATALOG_STALE':f?.routeMembership?.value.status==='NOT_CONFIGURED'?'NOT_CONFIGURED':'CATALOG_UNAVAILABLE';
   const workforce=record.raw_payload?.provider || record.official_record?.workforce || record.provider;
-  const evidence=known || (ids.length?{confidence:'HIGH' as const,source:'MIT' as const,url:f?.officialGeography?.url || f?.scopeType?.url || 'https://scioperi.mit.gov.it/mit2/public/scioperi',excerpt:workforce}:f?.officialGeography);
+  const evidence=known || (ids.length?{confidence:'HIGH' as const,source:'MIT' as const,url:f?.officialGeography?.url || f?.scopeType?.url || MIT_URL,excerpt:workforce}:f?.officialGeography);
   const status=f?.noticeDiscovery?.status;
   const specificLinesStatus:DeclaredLineImpact['specificLinesStatus']=aviation||indirect?'NOT_APPLICABLE':conflict?'CONFLICT':known?(['SPECIFIC_LINES','ALL_EXCEPT'].includes(known.value.kind)?'KNOWN':'NOT_ENUMERATED'):status==='UNAVAILABLE'?'SOURCE_UNAVAILABLE':status==='PARTIAL'?'SOURCE_PARTIAL':status==='NO_MATCH'?'NO_MATCHED_NOTICE':status==='MATCHED'?'NOT_STATED_IN_MATCHED_NOTICE':'NOT_CHECKED';
   let zh='可能受影响的服务范围待确认',en='Potential service scope awaiting confirmation';

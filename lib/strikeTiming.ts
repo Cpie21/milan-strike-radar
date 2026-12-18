@@ -4,23 +4,39 @@ export type TimingCategory = 'TRAIN' | 'SUBWAY' | 'BUS' | 'AIRPORT';
 // Sector labels are boundaries. A general 24-hour announcement must not
 // override its railway exception, or leak railway times into bus/air records.
 export function timingSections(text: string) {
-  const labels = /(?:SETTORE\s+)?(?:APPALTI\s+FERROVIARI|TRASPORTO\s+MERCI\s+SU\s+ROTAIA|TRASPORTO\s+PUBBLICO\s+LOCALE|FERROVIARIO|TPL|AUTOFERROTRANVIARIO|MARITTIMO|AUTOSTRADE|AEREO)\b\s*:?/gi;
-  const matches=[...text.matchAll(labels)];
-  const sections = matches.map((match,index)=>({label:match[0].trim().replace(/:$/,'').trim().toUpperCase(),body:text.slice(match.index!+match[0].length,matches[index+1]?.index ?? text.length)}));
-  // "FERROVIARIO, TRASPORTO MERCI ... 21–20" has co-headed sectors sharing
-  // one interval. A colon/independent contractor clause is not such a heading.
-  for (let i=sections.length-2;i>=0;i--) if (!matches[i][0].trim().endsWith(':') && /^\s*(?:,|\/|e|ed)\s*$/i.test(sections[i].body)) sections[i].body=sections[i+1].body;
+  // MIT may put the service date *before* each sector. Only read it at a
+  // clause boundary: an earlier sector's "ALLE 20.00 DEL 2/2" owns its date.
+  const labels = /(?:(?:^|[;\n–—-])\s*(\d{1,2}\/\d{1,2}(?:\/\d{4})?)\s+)?((?:SETTORE\s+)?(?:APPALTI\s+FERROVIARI|TRASPORTO\s+MERCI\s+SU\s+ROTAIA|TRASPORTO\s+PUBBLICO\s+LOCALE|FERROVIARIO|TPL|AUTOFERROTRANVIARIO|MARITTIMO|AUTOSTRADE|AEREO))\b\s*:?/gi;
+  const matches = [...text.matchAll(labels)];
+  const sections = matches.map((match, index) => ({
+    label: match[2].toUpperCase(),
+    prefix: match[1],
+    body: text.slice(match.index! + match[0].length, matches[index + 1]?.index ?? text.length),
+  }));
+  // Co-headed sectors share a date and interval, e.g. "2/2 TPL E MARITTIMO".
+  // A colon/independent contractor clause is not such a heading.
+  const shared = sections.map((section, i) => !matches[i][0].trim().endsWith(':') && /^\s*(?:,|\/|e|ed)\s*$/i.test(section.body));
+  for (let i = 1; i < sections.length; i++) {
+    if (shared[i-1]) sections[i].prefix ??= sections[i-1].prefix;
+  }
+  for (let i = sections.length-2; i >= 0; i--) {
+    if (shared[i]) sections[i].body = sections[i+1].body;
+  }
   return sections;
 }
-export function scopeTiming(text: string, category?: TimingCategory) {
-  if (!category) return text;
-  const sections=timingSections(text);
-  if (!sections.length) return text;
+
+function categorySections(text: string, category?: TimingCategory) {
+  const sections = category ? timingSections(text) : [];
+  if (!sections.length) return [{ body: text, prefix: undefined }];
   return sections.filter(({label})=>{
     if(category==='TRAIN') return /FERROVIARIO/.test(label) && !/APPALTI|MERCI/.test(label);
     if(category==='AIRPORT') return /AEREO/.test(label);
     return /TPL|PUBBLICO|AUTOFERRO/.test(label);
-  }).map(s=>s.body).join(' / ');
+  });
+}
+
+export function scopeTiming(text: string, category?: TimingCategory) {
+  return categorySections(text, category).map(s => s.body).join(' / ');
 }
 
 // Why a declared strike has no clock hours, read from MIT's own wording for
@@ -81,9 +97,34 @@ function normalizeTimingText(text: string) {
   return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[，,](?=\d{2}\b)/g, ':').replace(/[–—]/g, '-').replace(/\b(\d{1,2}[.:]\d{2})\s*\/\s*(\d{1,2}[.:]\d{2})\b/g,'$1 - $2').toUpperCase().replace(/\b(?:FINO|SINO)\s+(?=ALLE?\s)/g, '');
 }
 
+function sectorDate(prefix: string, anchor: string) {
+  const [day, month, year] = prefix.split('/').map(Number);
+  const [anchorYear, anchorMonth] = anchor.split('-').map(Number);
+  // A December/January notice is parsed once to discover dates and again
+  // for each service date. Both passes must resolve to the same calendar days.
+  const rollover = anchorMonth === 12 && month === 1 ? 1 : anchorMonth === 1 && month === 12 ? -1 : 0;
+  const date = new Date(Date.UTC(year ?? anchorYear + rollover, month - 1, day));
+  return date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? date.toISOString().slice(0, 10) : null;
+}
+
 export function parseStrikeTiming(text: string, category?: TimingCategory, dateIso?: string) {
-  const scoped = scopeTiming(normalizeTimingText(text), category);
-  return parseClockClauses(scoped, dateIso);
+  const sections = categorySections(normalizeTimingText(text), category);
+  if (!dateIso || !sections.some(section => section.prefix)) {
+    return parseClockClauses(sections.map(s => s.body).join(' / '), dateIso);
+  }
+  const dates = new Set<string>();
+  const active = [];
+  for (const section of sections) {
+    // An explicit interval in the body can cross midnight, even when its
+    // heading only names the first day. Do not lose the following day.
+    const timing = parseClockClauses(section.body, dateIso);
+    const prefix = section.prefix ? sectorDate(section.prefix, dateIso) : null;
+    const serviceDays: string[] = timing.dateSpecific ? timing.explicitDates : prefix ? [prefix] : [];
+    for (const day of serviceDays) dates.add(day);
+    if (serviceDays.includes(dateIso)) active.push(timing);
+  }
+  const timing = timingFromWindows(active.flatMap(t => t.windows), active[0]?.hours);
+  return { ...timing, dateSpecific: true, explicitDates: [...dates].sort() };
 }
 
 export function parseGuaranteeTiming(text: string) {

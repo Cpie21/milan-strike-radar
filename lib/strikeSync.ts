@@ -1,3 +1,5 @@
+import { MIT_URL } from './mitUrl';
+import { mitPageUrl, parseRegisterPage, RegisterError, syncDateWindow as registerWindow, type View } from './mitRegister';
 import { createHash } from 'node:crypto';
 import { fetchMitIpv4, mitConnectionFailure } from './mitTransport';
 import { fetchMitRelay, mitRelayConfigured, type MitAcquisition } from './mitRelay';
@@ -62,7 +64,7 @@ export interface RawStrikeRow {
   rawRegion?: string;
 }
 
-const MIT_URL = 'https://scioperi.mit.gov.it/mit2/public/scioperi';
+
 const TRANSPORT_SECTORS = ['trasporto pubblico', 'ferroviario', 'aereo'];
 const TRANSPORT_CONTEXT_KEYWORDS = [
   'ferroviario',
@@ -141,50 +143,78 @@ function normalizeHeader(header: string) {
   return header.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\*/g, '').replace(/\s+/g, ' ').trim();
 }
 
-async function fetchOfficial(url: string, options: RequestInit = {}, today=getRomeTodayIso(), acquired?:(receipt:MitAcquisition)=>void) {
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const signal=AbortSignal.timeout(15_000);
-      if(attempt>0 && mitRelayConfigured()) {
-        const result=await fetchMitRelay(url,options,today),rows=parseStrikeHtml(result.html);
-        acquired?.({transport:'ITALY_RELAY',kind:url.endsWith('/ricerca')?'history':'upcoming',fetchedAt:result.fetchedAt,sha256:result.sha256,records:rows.length});
-        return rows;
+async function fetchOfficial(kind: View, today:string, acquired?:(receipt:MitAcquisition)=>void, archive?:RawStrikeRow[]) {
+  const rows:RawStrikeRow[]=[];
+  const seen=new Map<string, {page:number; text:string}>();
+  let total:number|undefined;
+  for(let page=1; ;page++) {
+    const url=mitPageUrl(kind,today,page);
+    const errors:string[]=[];
+    let result:ReturnType<typeof parseRegisterPage>|undefined;
+    let connectionError=false;
+    for(let attempt=0;attempt<3;attempt++) {
+      const transport=attempt===1 && mitRelayConfigured()?'ITALY_RELAY':
+        attempt>0 && connectionError && (attempt===1 || mitRelayConfigured())?'IPV4':'DIRECT';
+      try {
+        let html:string, fetchedAt:string, edge=false;
+        if(transport==='ITALY_RELAY') {
+          ({html,fetchedAt,edge}=await fetchMitRelay(url,{},today));
+        } else {
+          const signal=AbortSignal.timeout(15000);
+          const response=transport==='IPV4' ? await fetchMitIpv4(url,{},signal) :
+            await fetch(url,{method:'GET',cache:'no-store',signal,redirect:'error'});
+          if(!response.ok) {
+            await response.body?.cancel();
+            if(response.status===404 || response.status===410) throw new RegisterError('MIT source changed HTTP '+response.status);
+            throw new Error('MIT returned HTTP '+response.status);
+          }
+          html=await response.text();
+          fetchedAt=new Date().toISOString();
+        }
+        if(Buffer.byteLength(html)>2_000_000) throw new RegisterError('MIT page exceeds limit');
+        result=parseRegisterPage(html,page,kind==='history'?today:undefined);
+        acquired?.({transport:edge?'SUPABASE_EDGE':transport,kind,page,fetchedAt,sha256:createHash('sha256').update(html).digest('hex'),
+          records:result.rows.length,rowCount:result.rows.length});
+        break;
+      } catch(error) {
+        const code=(error as {cause?:{code?:string}})?.cause?.code;
+        const message=(error instanceof Error?error.message:'request failed')+(code && /^[A-Z0-9_]+$/.test(code)?' ('+code+')':'');
+        errors.push(transport+' '+message);
+        if(error instanceof RegisterError && transport!=='ITALY_RELAY') throw new RegisterError(kind+' page '+page+': '+message);
+        connectionError ||= mitConnectionFailure(error);
+        if(attempt<2) await new Promise(resolve=>setTimeout(resolve,250*(attempt+1)));
+        else throw new Error('MIT /scioperi unavailable after 3 attempts: '+message+' ['+kind+' page '+page+' '+errors.join(', ')+']');
       }
-      const response = attempt===1&&mitConnectionFailure(lastError)?await fetchMitIpv4(url,options,signal):await fetch(url, { ...options, cache: 'no-store', signal });
-      if (!response.ok) throw new Error(`MIT returned HTTP ${response.status}`);
-      const html=await response.text(),rows=parseStrikeHtml(html);
-      acquired?.({transport:attempt===1&&mitConnectionFailure(lastError)?'IPV4':'DIRECT',kind:url.endsWith('/ricerca')?'history':'upcoming',fetchedAt:new Date().toISOString(),sha256:createHash('sha256').update(html).digest('hex'),records:rows.length});
-      return rows;
-    } catch (error) {
-      lastError = error;
-      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
     }
+    if(!result || (total!==undefined && total!==result.total)) throw new RegisterError('MIT pagination changed');
+    total=result.total;
+    if(kind==='upcoming' && result.rows.some(r=>r.sourceStatus!=='In Programma')) throw new RegisterError('Unexpected MIT schedule status');
+    for(const raw of result.rows) {
+      archive?.push({...raw});
+      const key=sourceKeyFor(raw), text=JSON.stringify(raw);
+      const prior=seen.get(key);
+      if(prior && (prior.page!==page || prior.text!==text)) throw new RegisterError('MIT conflicting or shifted rows '+key);
+      seen.set(key,{page,text});
+      rows.push(...projectRawRow(raw));
+    }
+    if(!result.next) return rows;
   }
-  const message=lastError instanceof Error?lastError.message:'request failed';
-  const code=(lastError as {cause?:{code?:unknown}})?.cause?.code;
-  throw new Error(`MIT ${new URL(url).pathname} unavailable after 3 attempts: ${message}${typeof code==='string'&&/^[A-Z0-9_]+$/.test(code)?` (${code})`:''}`);
 }
 
-export async function fetchAndFilter(todayIso=getRomeTodayIso(),acquired?:(receipt:MitAcquisition)=>void): Promise<RawStrikeRow[]> {
-  return fetchOfficial(MIT_URL,{},todayIso,acquired);
+export function fetchAndFilter(today=getRomeTodayIso(),acquired?:(receipt:MitAcquisition)=>void, archive?:RawStrikeRow[]) {
+  return fetchOfficial('upcoming',today,acquired,archive);
 }
 
-// The upcoming list drops yesterday's records and withdrawn future events.
-// Search all states so both late changes and upcoming cancellations are seen.
-export async function fetchRecentRows(todayIso = getRomeTodayIso(),acquired?:(receipt:MitAcquisition)=>void): Promise<RawStrikeRow[]> {
-  const { start, end } = syncDateWindow(todayIso);
-  const italianDate = (iso: string) => iso.split('-').reverse().join('/');
-  const body = new URLSearchParams({ dataInizio: italianDate(start), dataFine: italianDate(end), settore: '0', rilevanza: '0', stato: '0', categoria: '', sindacato: '', submit: 'Ricerca' });
-  return fetchOfficial(`${MIT_URL}/ricerca`, { method: 'POST', body },todayIso,acquired);
+export function fetchRecentRows(today=getRomeTodayIso(),acquired?:(receipt:MitAcquisition)=>void, archive?:RawStrikeRow[]) {
+  return fetchOfficial('history',today,acquired,archive);
 }
 
-export function syncDateWindow(todayIso = getRomeTodayIso()) {
-  const start = new Date(`${todayIso}T12:00:00Z`);
-  start.setUTCDate(start.getUTCDate() - 7);
-  const end = new Date(`${todayIso}T12:00:00Z`);
-  end.setUTCDate(end.getUTCDate() + 90);
-  return { start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) };
+export function syncDateWindow(today=getRomeTodayIso()) { return registerWindow(today); }
+
+function sourceKeyFor(raw:RawStrikeRow) {
+  return createHash('sha256').update(JSON.stringify([
+    raw.date,raw.provider,raw.unions,raw.proclamationDate,raw.rawRegion ?? raw.region,raw.province,
+  ])).digest('hex');
 }
 
 export function parseStrikeHtml(html: string): RawStrikeRow[] {
@@ -240,25 +270,25 @@ export function parseStrikeHtml(html: string): RawStrikeRow[] {
       province: getByHeader('provincia', dateCol + 10).trim(),
     };
 
-    const valid=(value:string)=>{const m=/^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value);if(!m)return false;const iso=m[3]+'-'+m[2]+'-'+m[1],d=new Date(iso+'T12:00:00Z');return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===iso;};
-    if(!valid(raw.date)||!valid(raw.endDate)||!raw.provider||!raw.sector||new Date(raw.endDate.split('/').reverse().join('-'))<new Date(raw.date.split('/').reverse().join('-')))throw new Error('MIT strike row malformed; refusing incomplete reconciliation');
-    if (!isTransportRelevantRow(raw)) return;
-    const regionTags = classifyRegionTags({
-      regionText: raw.region, provinceText: raw.province, sectorText: raw.sector,
-      providerText: raw.provider, noteText: raw.note, relevanceText:raw.rilevanza,
-    });
-    // Identity intentionally excludes timing, so an official timing revision
-    // replaces its previous version rather than creating a second full-day row.
-    raw.sourceKey = createHash('sha256').update(JSON.stringify([
-      raw.date, raw.provider, raw.unions, raw.proclamationDate, raw.region, raw.province,
-    ])).digest('hex');
-    regionTags.forEach(region => rows.push({ ...raw, region: canonicalizeRegionValue(region) }));
+    rows.push(...projectRawRow(raw));
   });
 
   if (!foundStrikeTable) {
     throw new Error('MIT strike table missing or changed; refusing to treat this response as no strikes');
   }
   return rows;
+}
+
+function projectRawRow(raw:RawStrikeRow):RawStrikeRow[] {
+    const valid=(value:string)=>{const m=/^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value);if(!m)return false;const iso=m[3]+'-'+m[2]+'-'+m[1],d=new Date(iso+'T12:00:00Z');return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===iso;};
+    if(!valid(raw.date)||!valid(raw.endDate)||!raw.provider||!raw.sector||new Date(raw.endDate.split('/').reverse().join('-'))<new Date(raw.date.split('/').reverse().join('-')))throw new Error('MIT strike row malformed; refusing incomplete reconciliation');
+    if (!isTransportRelevantRow(raw)) return [];
+    const regionTags = classifyRegionTags({
+      regionText: raw.region, provinceText: raw.province, sectorText: raw.sector,
+      providerText: raw.provider, noteText: raw.note, relevanceText:raw.rilevanza,
+    });
+    const sourceKey=sourceKeyFor(raw);
+    return regionTags.map(region=>({...raw,sourceKey,region:canonicalizeRegionValue(region)}));
 }
 
 function isTransportRelevantRow(row: RawStrikeRow) {

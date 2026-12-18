@@ -145,7 +145,9 @@ function detectTerminals(text: string): string[] {
 }
 
 function detectAirports(text: string): AirportDef[] {
-  return AIRPORTS.filter((airport) => includesAny(text, airport.aliases));
+  // Match official compound names even when the adjoining city is misspelled.
+  const names = text.replace(/[-–—]+/g, ' ').replace(/\s+/g, ' ');
+  return AIRPORTS.filter((airport) => includesAny(names, airport.aliases));
 }
 
 export function sanitizeAffectedLines(lines: string[]) {
@@ -213,9 +215,14 @@ function projectSupportedRegionTags(input: RegionInput): string[] {
   if(provinces.length) return provinces;
   if(province && !['tutte','italia','nazionale'].includes(province)) return ['UNKNOWN'];
   const broad=/sciopero (?:generale|plurisettoriale)|categorie pubbliche|settori pubblici|personale.*(?:settore|trasporto)\s+(?:aereo|ferroviario)|imprese che svolgono attivit[aà]'?\s+ferroviaria/i.test(provider);
+  // A national multi-sector workforce can be declared by listing industries
+  // rather than by naming a company. Keep the existing locality fences above.
+  const nationalWorkforce = /^plurisettoriale$/i.test(input.sectorText || '') && province === 'tutte'
+    && /\bpersonale\s+aziende\s+attivit[aà]['’]?\s+ferroviarie\b/i.test(provider)
+    && /\btrasporto pubblico locale\b/i.test(provider);
   // Gruppo Ferrovie dello Stato (FS Italiane) is Trenitalia's parent group.
   const nationalEntity=/\b(?:ENAV|EASYJET|RYANAIR|WIZZ|ITA AIRWAYS|TRENITALIA|ITALO|RFI|POSTE AIR CARGO|TECHNO\s*SKY|FS\s+ITALIANE|(?:GRUPPO\s+)?FERROVIE\s+DELLO\s+STATO)\b/i.test(provider);
-  if (['italia','nazionale'].includes(region) && (/^nazionale$/i.test(relevance) && (broad || nationalEntity) || broad && !relevance)) return ['NATIONAL'];
+  if (['italia','nazionale'].includes(region) && (/^nazionale$/i.test(relevance) && (broad || nationalEntity || nationalWorkforce) || broad && !relevance)) return ['NATIONAL'];
   // 'Tutte' is only regional scope with an explicit regional relevance.
   if(province==='tutte' && /regionale/i.test(relevance)) {
     const cities=CITIES.filter(c=>c.region===region).map(c=>c.tag);
